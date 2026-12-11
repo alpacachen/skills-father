@@ -1,0 +1,109 @@
+name: Release desktop app
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - platform: mac
+            runner: macos-latest
+          - platform: win
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Verify stable version tag
+        shell: bash
+        run: node -e "const { version } = require('./package.json'); if (!/^\d+\.\d+\.\d+$/.test(version) || process.env.GITHUB_REF_NAME !== 'v' + version) process.exit(1)"
+      - run: npm test
+      - run: npm run build
+      - name: Build macOS installers
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${CSC_LINK:?Missing MAC_CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing MAC_CSC_KEY_PASSWORD}"
+          : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+          npx --no-install electron-builder --mac dmg zip --universal --publish never \
+            --config.forceCodeSigning=true --config.publish.provider=github \
+            --config.publish.owner="${GITHUB_REPOSITORY_OWNER}" --config.publish.repo="${GITHUB_REPOSITORY#*/}"
+      - name: Build Windows installer
+        if: matrix.platform == 'win'
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          npx --no-install electron-builder --win nsis --x64 --arm64 --publish never \
+            --config.publish.provider=github \
+            --config.publish.owner="${GITHUB_REPOSITORY_OWNER}" --config.publish.repo="${GITHUB_REPOSITORY#*/}"
+      - name: Verify update manifest and assets
+        run: node scripts/verify-release.cjs dist ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.platform }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest.yml
+            dist/latest-mac.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+      - name: Upload and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -f assets/latest.yml
+          test -f assets/latest-mac.yml
+          tag="$GITHUB_REF_NAME"
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != "true" ]]; then
+              echo "::error::Release $tag has already been published."
+              exit 1
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$tag" assets/* --clobber
+          gh release edit "$tag" --draft=false

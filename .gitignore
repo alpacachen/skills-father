@@ -1,0 +1,11 @@
+/node_modules/
+/dist/
+/out/
+/renderer-dist/
+.DS_Store
+.env
+.env.*
+*.p12
+*.pfx
+*.p8
+*.pem

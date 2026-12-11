@@ -1,0 +1,63 @@
+{
+  "name": "skills-father",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Manage and share skills across coding agents.",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev --watch",
+    "start": "npm run typecheck && electron-vite preview",
+    "build": "npm run typecheck && electron-vite build",
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
+    "test": "node --test",
+    "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never -c.mac.identity=-",
+    "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12",
+    "semver": "^7.8.6",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-slug": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "yauzl-promise": "4.0.0"
+  },
+  "build": {
+    "appId": "app.skillsfather.desktop",
+    "productName": "Skills Father",
+    "artifactName": "Skills-Father-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "out/**/*",
+      "package.json",
+      {
+        "from": "node_modules",
+        "to": "licenses",
+        "filter": [
+          "yauzl-promise/License",
+          "is-it-type/License",
+          "simple-invariant/License"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools"
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

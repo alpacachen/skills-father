@@ -1,0 +1,53 @@
+import type { DesktopApi } from './types';
+
+export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' | 'onUpdateChanged'>;
+
+export const channels = {
+  detect: 'agents:detect',
+  skills: 'agents:skills',
+  readAgentSkill: 'agents:read-skill',
+  revealAgentSkill: 'agents:reveal-skill',
+  trashAgentSkill: 'agents:trash-skill',
+  importAgentSkill: 'agents:import-skill',
+  marketCategories: 'market:categories',
+  searchMarket: 'market:search',
+  githubAvatar: 'skills:github-avatar',
+  readMarketSkill: 'market:read-skill',
+  library: 'library:list',
+  readLibrarySkill: 'library:read-skill',
+  revealLibrarySkill: 'library:reveal-skill',
+  trashLibrarySkill: 'library:trash-skill',
+  readPreviewFile: 'preview:read-file',
+  closeSkillPreview: 'preview:close',
+  openPreviewLink: 'preview:open-link',
+  checkSkillUpdates: 'library:check-updates',
+  previewSkillUpdate: 'library:preview-update',
+  discardSkillUpdate: 'library:discard-update',
+  applySkillUpdate: 'library:apply-update',
+  install: 'library:install',
+  editTag: 'library:edit-tag',
+  removeTag: 'library:remove-tag',
+  editSkillTag: 'library:skill-tag',
+  applyPreset: 'library:apply-preset',
+  integrations: 'integrations:read',
+  saveIntegrations: 'integrations:save',
+  updateStatus: 'updates:status',
+  checkUpdates: 'updates:check',
+  downloadUpdate: 'updates:download',
+  installUpdate: 'updates:install',
+  openRelease: 'updates:open',
+  backupStatus: 'backup:status',
+  beginBackupLogin: 'backup:begin',
+  cancelBackupLogin: 'backup:cancel',
+  disconnectBackup: 'backup:disconnect',
+  runBackup: 'backup:run',
+  restoreBackup: 'backup:restore',
+  openDeviceLogin: 'backup:open-device',
+  openBackupRepository: 'backup:open-repository',
+} as const satisfies Record<keyof Requests, string>;
+
+export const notifications = {
+  agentChanged: 'agents:changed',
+  libraryRestored: 'library:restored',
+  updateChanged: 'updates:changed',
+} as const;
