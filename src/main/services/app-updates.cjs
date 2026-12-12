@@ -19,17 +19,16 @@ function publishedRepository(packaged, platform, resourcesPath) {
 
 /**
  * @param {{
- *  current: string, officialRepository: string, updater?: import('electron-updater').AppUpdater,
+ *  current: string, repository: string, updater?: import('electron-updater').AppUpdater,
  *  onChange: (status: import('../../shared/types').UpdateStatus) => void,
  *  openExternal: (url: string) => Promise<void>, findRelease?: typeof latestRelease
  * }} options
  */
-function createAppUpdates({ current, officialRepository, updater, onChange, openExternal, findRelease = latestRelease }) {
-  const native = officialRepository ? updater : undefined;
-  const base = { current, officialRepository };
+function createAppUpdates({ current, repository, updater: native, onChange, openExternal, findRelease = latestRelease }) {
+  const base = { current };
   /** @type {import('../../shared/types').UpdateStatus} */
-  let state = { ...base, status: officialRepository ? 'checking' : 'unconfigured' };
-  /** @type {{ repository: string, promise: Promise<void> } | null} */
+  let state = { ...base, status: 'checking' };
+  /** @type {Promise<void> | null} */
   let inFlight = null;
   let page = null;
 
@@ -57,7 +56,7 @@ function createAppUpdates({ current, officialRepository, updater, onChange, open
   }
 
   /** @returns {Promise<import('../../shared/types').UpdateStatus & { url?: string }>} */
-  async function find(repository) {
+  async function find() {
     if (native) {
       try {
         const result = await native.checkForUpdates();
@@ -75,36 +74,28 @@ function createAppUpdates({ current, officialRepository, updater, onChange, open
     }
     const result = await findRelease(repository, current);
     if (result.status === 'available') return { ...base, ...result, action: 'release' };
+    if (result.status === 'unconfigured') return { ...base, status: 'failed' };
     return { ...base, ...result };
   }
 
   return {
     status: () => state,
-    check(repository) {
-      repository = officialRepository || repository;
+    check() {
       if (['downloading', 'ready', 'installing'].includes(state.status)) return Promise.resolve();
-      if (inFlight?.repository === repository) return inFlight.promise;
+      if (inFlight) return inFlight;
       page = null;
-      if (!repository) {
-        inFlight = null;
-        set({ ...base, status: 'unconfigured' });
-        return Promise.resolve();
-      }
       set({ ...base, status: 'checking' });
-      const promise = find(repository).then((result) => {
-        if (inFlight?.promise !== promise) return;
+      inFlight = find().then((result) => {
         const { url, ...next } = result;
-        page = url ? { repository, url } : null;
+        page = url || null;
         set(next);
       }).catch((error) => {
-        if (inFlight?.promise !== promise) return;
         console.warn('App update check failed', error);
         set({ ...base, status: 'failed' });
       }).finally(() => {
-        if (inFlight?.promise === promise) inFlight = null;
+        inFlight = null;
       });
-      inFlight = { repository, promise };
-      return promise;
+      return inFlight;
     },
     async download() {
       if (!native || state.status !== 'available' || state.action !== 'download') return;
@@ -128,8 +119,8 @@ function createAppUpdates({ current, officialRepository, updater, onChange, open
         set({ ...base, status: 'available', version, action: 'release', issue: 'install' });
       }
     },
-    async openRelease(repository) {
-      if (page?.repository === (officialRepository || repository)) await openExternal(page.url);
+    async openRelease() {
+      if (page) await openExternal(page);
     },
   };
 }

@@ -1,11 +1,11 @@
-const { constants, watch } = require('node:fs');
+const { constants, createReadStream, watch } = require('node:fs');
 const fs = require('node:fs/promises');
 const { execFile } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { parse } = require('yaml');
-const { agents, allowsFlatSkills, diskRoots } = require('./agents.cjs');
+const { parseHeader, readHeader } = require('./skill-manifest.cjs');
+const { agents, allowsFlatSkills, deploymentRoot, diskRoots } = require('./agents.cjs');
 
 const runFile = promisify(execFile);
 
@@ -160,22 +160,30 @@ async function localSkillRoot(id, file, context = machineContext()) {
 
 async function localSkillTrashTarget(id, location, protectedRoot, context = machineContext()) {
   const root = await localSkillRoot(id, location, context);
-  if (!root) throw new Error('只能移除 Agent 技能目录里的本机技能。');
+  if (!root) throw new Error('Only local skills inside the agent’s skill folders can be removed.');
   const file = path.resolve(location);
   const stat = await fs.stat(file).catch(() => null);
-  if (!stat) throw new Error('找不到该 Skill。');
+  if (!stat) throw new Error('This skill could not be found.');
   const manifest = stat.isDirectory() ? path.join(file, 'SKILL.md') : file;
   const entry = await fs.lstat(manifest).catch(() => null);
-  if (!entry?.isFile() && !entry?.isSymbolicLink()) throw new Error('找不到该 Skill。');
+  if (!entry?.isFile() && !entry?.isSymbolicLink()) throw new Error('This skill could not be found.');
   const directory = path.dirname(manifest);
   const skillFolder = path.basename(manifest).toLowerCase() === 'skill.md' && directory !== root;
   const target = skillFolder && !entry.isSymbolicLink() ? directory : manifest;
-  if (target === manifest && !/\.md$/i.test(manifest)) throw new Error('找不到该 Skill。');
+  if (target === manifest && !/\.md$/i.test(manifest)) throw new Error('This skill could not be found.');
   const [resolvedRoot, parent, protectedPath] = await Promise.all([
     fs.realpath(root), fs.realpath(path.dirname(target)), fs.realpath(protectedRoot).catch(() => path.resolve(protectedRoot)),
   ]);
-  if (!isWithin(resolvedRoot, parent) || isWithin(protectedPath, parent)) throw new Error('只能移除 Agent 技能目录里的本机技能。');
+  if (!isWithin(resolvedRoot, parent) || isWithin(protectedPath, parent)) throw new Error('Only local skills inside the agent’s skill folders can be removed.');
   const targetStat = await fs.lstat(target);
+  // Some agents scan other agents' folders as well. Inherited links into
+  // the library belong to a preset and must not become local delete actions.
+  if (targetStat.isSymbolicLink()) {
+    const ownRoot = deploymentRoot(id, context);
+    if ((!ownRoot || path.relative(ownRoot, root)) && isWithin(path.join(protectedPath, 'skills'), await fs.realpath(target))) {
+      throw new Error('Only local skills inside the agent’s skill folders can be removed.');
+    }
+  }
   return { target, dev: targetStat.dev, ino: targetStat.ino, isLink: targetStat.isSymbolicLink() };
 }
 
@@ -257,22 +265,11 @@ function watchSkillFolders(id, onChange, context = machineContext()) {
 }
 
 async function readMetadata(file, fallbackName) {
-  const handle = await fs.open(file, 'r');
-  try {
-    const buffer = Buffer.alloc(64 * 1024);
-    const { bytesRead } = await handle.read(buffer);
-    const text = buffer.toString('utf8', 0, bytesRead);
-    const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-    const metadata = frontmatter ? parse(frontmatter[1], { maxAliasCount: 0 }) : null;
-    return {
-      name: typeof metadata?.name === 'string' && metadata.name.trim() ? metadata.name.trim() : fallbackName,
-      description: typeof metadata?.description === 'string' ? metadata.description.trim() : '',
-    };
-  } catch {
-    return { name: fallbackName, description: '' };
-  } finally {
-    await handle.close();
-  }
+  const metadata = parseHeader(await readHeader(createReadStream(file)));
+  return {
+    name: typeof metadata?.name === 'string' && metadata.name.trim() ? metadata.name.trim() : fallbackName,
+    description: typeof metadata?.description === 'string' ? metadata.description.trim() : '',
+  };
 }
 
 async function scanRoot(root, flatMarkdown) {

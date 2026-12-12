@@ -1,9 +1,11 @@
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { groupSkills } = require('../src/main/services/catalog.cjs');
+const { legacyArchive, importLegacy } = require('./helpers/legacy.cjs');
 const { createLibrary } = require('../src/main/services/library.cjs');
 const { localSkillTrashTarget } = require('../src/main/services/inventory.cjs');
 
@@ -29,16 +31,16 @@ async function fixture(t, trashItem) {
 
 test('installation requires one label and preset links share a single folder across agents', async (t) => {
   const { root, home, library } = await fixture(t);
-  await assert.rejects(library.install(source('check-review'), ''), /有效标签/);
-  await assert.rejects(library.install(source('check-review'), ['development', 'review']), /有效标签/);
+  await assert.rejects(library.install(source('check-review'), ''), /valid preset/);
+  await assert.rejects(library.install(source('check-review'), ['development', 'review']), /valid preset/);
   const state = await library.install(source('check-review'), 'development');
   assert.equal(state.skills[0].sourceUrl, 'https://github.com/test/example');
   const preview = await library.readSkill(state.skills[0].id);
   assert.deepEqual(preview.files, ['SKILL.md']);
   const document = await preview.read(preview.entry);
   assert.match(document.text, /^---\nname: check-review\ndescription: Test fixture\n---/);
-  await assert.rejects(library.readSkill('missing'), /找不到该 Skill/);
-  const canonical = path.join(root, 'skills', state.skills[0].id, 'check-review');
+  await assert.rejects(library.readSkill('missing'), /This skill could not be found/);
+  const canonical = path.join(root, 'skills', 'check-review');
   const codexDir = path.join(home, '.codex', 'skills');
   const codexLink = path.join(codexDir, 'check-review');
   const openCodeLink = path.join(home, '.config', 'opencode', 'skills', 'check-review');
@@ -81,7 +83,7 @@ test('adoption replaces an enabled original with a link to the library and track
   const { skills: [marker] } = await library.install(source('market-marker'), 'development');
   await library.applyPreset('codex', 'development', true);
   await library.applyPreset('opencode', 'development', true);
-  await assert.rejects(importLocal('codex', file, ''), /有效标签/);
+  await assert.rejects(importLocal('codex', file, ''), /valid preset/);
 
   const state = await importLocal('codex', file, 'development', ['codex', 'opencode']);
   const skill = state.skills.find(({ name }) => name === 'manual-tool');
@@ -137,7 +139,7 @@ test('flat adoption moves only the selected Markdown and refuses shared installa
   const shared = path.join(home, '.agents', 'skills', 'flat-tool');
   await fs.mkdir(shared, { recursive: true });
   await fs.writeFile(path.join(shared, 'SKILL.md'), manifest);
-  await assert.rejects(importLocal('dsh', path.join(shared, 'SKILL.md'), 'development'), /共用的目录/);
+  await assert.rejects(importLocal('dsh', path.join(shared, 'SKILL.md'), 'development'), /folder shared by multiple agents/);
   const state = await importLocal('dsh', file, 'development');
   const preview = await library.readSkill(state.skills[0].id);
   assert.deepEqual(preview.files, ['SKILL.md']);
@@ -165,7 +167,7 @@ test('previously imported skills keep their library ID and do not silently overw
   assert.equal((await groupSkills(runtime, applied)).presetSkills[0].original, true);
 
   await fs.appendFile(file, 'local edits');
-  await assert.rejects(importLocal('codex', file, 'development'), /内容不同/);
+  await assert.rejects(importLocal('codex', file, 'development'), /library copy differ/);
   assert.match(await fs.readFile(file, 'utf8'), /local edits/);
   await fs.writeFile(file, manifest);
   const adopted = await importLocal('codex', file, 'development');
@@ -177,8 +179,8 @@ test('previously imported skills keep their library ID and do not silently overw
 
 test('an interrupted adoption restores the original if the new library entry was never committed', async (t) => {
   const { home, root, library } = await fixture(t);
-  const id = 'c513130e-ef17-41bf-8e43-54d63bb90134';
-  const token = 'cb20235e-e153-4ec3-bcc3-2dff8868596e';
+  const id = randomUUID();
+  const token = randomUUID();
   const name = 'interrupted';
   const folder = path.join(home, '.codex', 'skills');
   const original = path.join(folder, name);
@@ -201,17 +203,17 @@ test('an interrupted adoption restores the original if the new library entry was
 test('tags can be created, renamed and deleted while installed Skills keep a tag', async (t) => {
   const { home, library } = await fixture(t);
   assert((await library.list()).tags.length > 0);
-  const added = await library.editTag(null, '验收');
-  const tag = added.tags.find(({ name }) => name === '验收');
+  const added = await library.editTag(null, 'Acceptance');
+  const tag = added.tags.find(({ name }) => name === 'Acceptance');
   assert(tag);
-  assert((await library.editTag(tag.id, '发布验收')).tags.some(({ name }) => name === '发布验收'));
+  assert((await library.editTag(tag.id, 'Release acceptance')).tags.some(({ name }) => name === 'Release acceptance'));
   const state = await library.install(source('launch-review'), tag.id);
-  await assert.rejects(library.removeTag(tag.id), /更换标签/);
-  await assert.rejects(library.editSkillTag(state.skills[0].id, [tag.id, 'review']), /有效标签/);
+  await assert.rejects(library.removeTag(tag.id), /Move them to another preset/);
+  await assert.rejects(library.editSkillTag(state.skills[0].id, [tag.id, 'review']), /valid preset/);
 
   const foreign = path.join(home, '.codex', 'skills', 'launch-review');
   await fs.mkdir(foreign, { recursive: true });
-  await assert.rejects(library.applyPreset('codex', tag.id, true), /已有其他文件/);
+  await assert.rejects(library.applyPreset('codex', tag.id, true), /A file already exists/);
   assert((await fs.lstat(foreign)).isDirectory());
   assert.equal((await library.list()).presets.codex, undefined);
   await library.editSkillTag(state.skills[0].id, 'review');
@@ -292,13 +294,13 @@ test('removing a library skill trashes only its files and withdraws it from depl
   });
   assert.deepEqual(saved.deployed, { codex: [keep.id], opencode: [keep.id] });
   await assert.rejects(fs.lstat(path.join(codex, 'old-skill')), { code: 'ENOENT' });
-  await assert.rejects(fs.lstat(path.join(root, 'skills', id)), { code: 'ENOENT' });
+  await assert.rejects(fs.lstat(path.join(root, 'skills', 'old-skill')), { code: 'ENOENT' });
   assert((await fs.lstat(path.join(codex, 'keep-skill'))).isSymbolicLink());
   assert.equal(await fs.readFile(path.join(foreign, 'SKILL.md'), 'utf8'), 'Keep this unmanaged skill');
   assert.equal(removed.length, 1);
   assert.match(await fs.readFile(path.join(removed[0], 'SKILL.md'), 'utf8'), /name: old-skill/);
-  await assert.rejects(library.readSkill(id), /找不到该 Skill/);
-  await assert.rejects(library.install(source('old-skill'), 'development'), /已有其他文件/);
+  await assert.rejects(library.readSkill(id), /This skill could not be found/);
+  await assert.rejects(library.install(source('old-skill'), 'development'), /A file already exists/);
   assert.deepEqual((await library.list()).skills.map((skill) => skill.id), [keep.id]);
 });
 
@@ -307,7 +309,7 @@ test('a failed system trash rolls back the library index and managed links', asy
   const installed = await library.install(source('preserve-skill'), 'development');
   const [{ id }] = installed.skills;
   const before = await library.applyPreset('codex', 'development', true);
-  await assert.rejects(library.removeSkill(id), /系统废纸篓/);
+  await assert.rejects(library.removeSkill(id), /system trash/);
   assert.deepEqual(await library.list(), before);
   assert.equal(await fs.realpath(path.join(home, '.codex', 'skills', 'preserve-skill')), await fs.realpath(await library.skillLocation(id)));
   await assert.rejects(fs.stat(path.join(root, '.pending-skill-removal.json')), { code: 'ENOENT' });
@@ -319,7 +321,7 @@ test('recovers an interrupted library removal on either side of the index write'
   const before = await library.applyPreset('codex', 'development', true);
   const file = path.join(home, '.codex', 'skills', name);
   const journal = path.join(root, '.pending-skill-removal.json');
-  const removal = { id, name, agents: ['codex'] };
+  const removal = { id, name, named: true, agents: ['codex'] };
 
   await fs.writeFile(journal, JSON.stringify(removal));
   await fs.unlink(file);
@@ -347,29 +349,73 @@ test('adding to an applied preset preserves other agents and rolls back on a loc
   await fs.mkdir(opencode);
   await fs.writeFile(path.join(opencode, 'SKILL.md'), 'Keep local content');
   const before = await library.list();
-  await assert.rejects(library.install(source('new-tool'), 'development'), /已有其他文件/);
+  await assert.rejects(library.install(source('new-tool'), 'development'), /A file already exists/);
   assert.deepEqual(await library.list(), before);
   await assert.rejects(fs.lstat(codex), { code: 'ENOENT' });
   assert.equal(await fs.readFile(path.join(opencode, 'SKILL.md'), 'utf8'), 'Keep local content');
 });
 
+test('an enabled preset survives losing its last member and a restart, while a disabled one stays off', async (t) => {
+  const { home, root, library } = await fixture(t);
+  const { skills: [first] } = await library.install(source('first-tool'), 'review');
+  const { skills } = await library.install(source('next-tool'), 'development');
+  const next = skills.find(({ name }) => name === 'next-tool');
+  const codex = path.join(home, '.codex', 'skills');
+  const opencode = path.join(home, '.config', 'opencode', 'skills');
+  await library.applyPreset('codex', 'review', true);
+  await library.applyPreset('opencode', 'review', true);
+  await library.applyPreset('opencode', 'development', true);
+  await library.editSkillTag(first.id, 'development');
+  assert.deepEqual(await fs.readdir(codex), []);
+  assert.deepEqual((await fs.readdir(opencode)).sort(), ['first-tool', 'next-tool']);
+  await library.applyPreset('opencode', 'review', false);
+
+  const restarted = createLibrary(root, { context: { home, env: {}, platform: process.platform } });
+  await restarted.editSkillTag(next.id, 'review');
+  assert.deepEqual(await fs.readdir(codex), ['next-tool']);
+  assert.deepEqual(await fs.readdir(opencode), ['first-tool']);
+  assert.equal(await fs.realpath(path.join(codex, next.name)), await fs.realpath(path.join(root, 'skills', next.name)));
+  assert.deepEqual((await restarted.appliedSkills('codex')).map(({ id }) => id), [next.id]);
+  assert.deepEqual((await restarted.appliedSkills('opencode')).map(({ id }) => id), [first.id]);
+});
+
+test('queued changes to a shared preset preserve invocation order and leave no stale links', async (t) => {
+  const { home, library } = await fixture(t, (file) => fs.rm(file, { recursive: true }));
+  const { skills: [first] } = await library.install(source('initial-tool'), 'review');
+  await library.applyPreset('codex', 'review', true);
+  await library.applyPreset('opencode', 'review', true);
+  await Promise.all([
+    library.install(source('replacement'), 'review'),
+    library.applyPreset('codex', 'review', false),
+    library.removeSkill(first.id),
+    library.applyPreset('codex', 'review', true),
+    library.applyPreset('opencode', 'review', false),
+  ]);
+  const state = await library.list();
+  assert.deepEqual(state.skills.map(({ name }) => name), ['replacement']);
+  assert.deepEqual(state.presets.codex.review, [state.skills[0].id]);
+  assert.equal(state.presets.opencode?.review, undefined);
+  assert.deepEqual(await fs.readdir(path.join(home, '.codex', 'skills')), ['replacement']);
+  assert.deepEqual(await fs.readdir(path.join(home, '.config', 'opencode', 'skills')), []);
+});
+
 test('MiniMax and DeepSeek Harness deploy, sync and restore independent presets', async (t) => {
   const { home, root, library } = await fixture(t);
   const receiver = await fixture(t);
-  const { skills: [{ id }] } = await library.install(source('shared-workflow'), 'development');
+  await library.install(source('shared-workflow'), 'development');
   await library.applyPreset('minimax', 'development', true);
   await library.applyPreset('dsh', 'development', true);
   await library.install(source('followup-workflow'), 'development');
 
-  const canonical = path.join(root, 'skills', id, 'shared-workflow');
+  const canonical = path.join(root, 'skills', 'shared-workflow');
   const miniMax = path.join(home, '.minimax', 'skills', 'shared-workflow');
   const deepSeek = path.join(home, '.dsh', 'skills', 'shared-workflow');
   assert.equal(await fs.realpath(miniMax), await fs.realpath(canonical));
   assert.equal(await fs.realpath(deepSeek), await fs.realpath(canonical));
   assert.deepEqual((await library.appliedSkills('dsh')).map(({ name }) => name), ['shared-workflow', 'followup-workflow']);
 
-  const snapshot = await library.snapshot();
-  assert.deepEqual(await receiver.library.restore(snapshot, ['dsh', 'minimax']), { count: 2, skipped: [] });
+  const { count, skipped } = await importLegacy(t, receiver.library, await legacyArchive(library), ['dsh', 'minimax']);
+  assert.deepEqual({ count, skipped }, { count: 2, skipped: [] });
   assert.equal((await receiver.library.appliedSkills('minimax')).length, 2);
   await library.applyPreset('dsh', 'development', false);
   await assert.rejects(fs.lstat(deepSeek), { code: 'ENOENT' });
@@ -380,24 +426,24 @@ test('presets cannot deploy into a shared directory, including through a local a
   const { home, library } = await fixture(t);
   await library.install(source('reviewer'), 'review');
   assert.equal(library.supportsAgent('warp'), false);
-  await assert.rejects(library.applyPreset('warp', 'review', true), /暂不支持/);
+  await assert.rejects(library.applyPreset('warp', 'review', true), /doesn’t support presets/);
   const shared = path.join(home, '.agents', 'skills');
   const dshHome = path.join(home, '.dsh');
   await fs.mkdir(shared, { recursive: true });
   await fs.mkdir(dshHome, { recursive: true });
   await fs.symlink(shared, path.join(dshHome, 'skills'), 'junction');
-  await assert.rejects(library.applyPreset('dsh', 'review', true), /共享目录/);
+  await assert.rejects(library.applyPreset('dsh', 'review', true), /shared directory/);
   assert.deepEqual(await fs.readdir(shared), []);
 });
 
 test('restoring a backup keeps tags, binary files and presets while protecting existing Agent files', async (t) => {
   const origin = await fixture(t);
   const receiver = await fixture(t);
-  const labeled = await origin.library.editTag(null, '发布验收');
-  const label = labeled.tags.find(({ name }) => name === '发布验收');
+  const labeled = await origin.library.editTag(null, 'Release acceptance');
+  const label = labeled.tags.find(({ name }) => name === 'Release acceptance');
   const installed = await origin.library.install(source('release-review'), label.id);
   const [{ id, name }] = installed.skills;
-  const skill = path.join(origin.root, 'skills', id, name);
+  const skill = path.join(origin.root, 'skills', name);
   await fs.mkdir(path.join(skill, 'assets'));
   const asset = Buffer.from([0, 9, 120, 255]);
   await fs.writeFile(path.join(skill, 'assets', 'fixture.bin'), asset);
@@ -407,8 +453,8 @@ test('restoring a backup keeps tags, binary files and presets while protecting e
   const conflict = path.join(receiver.home, '.config', 'opencode', 'skills', name);
   await fs.mkdir(conflict, { recursive: true });
   await fs.writeFile(path.join(conflict, 'SKILL.md'), 'Keep me');
-  const bytes = await origin.library.snapshot();
-  const { count, skipped } = await receiver.library.restore(bytes, ['codex', 'opencode']);
+  const bytes = await legacyArchive(origin.library);
+  const { count, skipped } = await importLegacy(t, receiver.library, bytes, ['codex', 'opencode']);
   assert.equal(count, 1);
   assert.deepEqual(skipped, ['opencode']);
   const restored = await receiver.library.list();
@@ -416,24 +462,24 @@ test('restoring a backup keeps tags, binary files and presets while protecting e
   assert.deepEqual(restored.skills, installed.skills);
   assert.deepEqual(restored.presets, { codex: { [label.id]: [id] }, opencode: { [label.id]: [id] } });
   assert.deepEqual(restored.deployed, { codex: [id] });
-  const canonical = path.join(receiver.root, 'skills', id, name);
+  const canonical = path.join(receiver.root, 'skills', name);
   const symlink = path.join(receiver.home, '.codex', 'skills', name);
   assert.equal(await fs.realpath(symlink), await fs.realpath(canonical));
   assert.deepEqual(await fs.readFile(path.join(canonical, 'assets', 'fixture.bin')), asset);
   assert.equal(await fs.readFile(path.join(conflict, 'SKILL.md'), 'utf8'), 'Keep me');
-  await assert.rejects(receiver.library.restore(bytes, []), /空技能库/);
+
 });
 
 test('invalid snapshots leave the current library intact', async (t) => {
   const { library, root } = await fixture(t);
-  await library.editTag(null, '保留');
+  await library.editTag(null, 'Keep');
   const before = await library.list();
   const { gzipSync, gunzipSync } = require('node:zlib');
-  const snapshot = JSON.parse(gunzipSync(await library.snapshot()));
+  const snapshot = JSON.parse(gunzipSync(await legacyArchive(library)));
   snapshot.files.push({ skill: 'nonexistent', path: '../escape', data: '', executable: false });
-  await assert.rejects(library.restore(gzipSync(JSON.stringify(snapshot)), []), /备份内容损坏/);
+  await assert.rejects(importLegacy(t, library, gzipSync(JSON.stringify(snapshot)), []), /backup is corrupted/);
   assert.deepEqual(await library.list(), before);
-  await assert.rejects(fs.stat(path.join(root, 'skills')), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(path.join(root, 'skills')), ['.git']);
 });
 
 test('older libraries and backups keep the first skill label and preserve applied presets', async (t) => {
@@ -451,13 +497,95 @@ test('older libraries and backups keep the first skill label and preserve applie
   assert.deepEqual(listed.presets.codex.review, [id]);
   assert.deepEqual(listed.deployed.codex, [id]);
 
-  const { encodeSnapshot } = require('../src/main/services/snapshot.cjs');
-  const { tags, skills, presets } = legacy;
-  const bytes = await encodeSnapshot({ tags, skills, presets }, path.join(origin.root, 'skills'));
-  await receiver.library.restore(bytes, ['codex']);
+  await importLegacy(t, receiver.library, await legacyArchive(origin.library), ['codex']);
   const restored = await receiver.library.list();
   assert.deepEqual(restored.skills[0].tags, ['development']);
   assert.deepEqual(restored.presets.codex.review, [id]);
   const link = path.join(receiver.home, '.codex', 'skills', name);
-  assert.equal(await fs.realpath(link), await fs.realpath(path.join(receiver.root, 'skills', id, name)));
+  assert.equal(await fs.realpath(link), await fs.realpath(path.join(receiver.root, 'skills', name)));
+});
+
+test('migration flattens UUID folders, keeps user files, and only retargets owned links', async (t) => {
+  const { library, root, home } = await fixture(t);
+  const { skills: [{ id, name }] } = await library.install(source('named-tool'), 'review');
+  await library.applyPreset('codex', 'review', true);
+  await library.applyPreset('opencode', 'review', true);
+  const book = JSON.parse(await fs.readFile(path.join(root, 'library.json'), 'utf8'));
+  const owned = book.links.codex[id];
+  const replaced = book.links.opencode[id];
+  const dir = path.join(root, 'skills');
+  const target = path.join(dir, name);
+  const old = path.join(dir, id, name);
+  await fs.mkdir(path.dirname(old));
+  await fs.rename(target, old);
+  await fs.unlink(owned);
+  await fs.symlink(old, owned, process.platform === 'win32' ? 'junction' : 'dir');
+  await fs.unlink(replaced);
+  await fs.writeFile(replaced, 'mine');
+  await fs.writeFile(target, 'collision');
+  const upgraded = createLibrary(root, { context: { home, env: {}, platform: process.platform } });
+  await assert.rejects(upgraded.list(), /Cannot move/);
+  assert.equal(await fs.readFile(target, 'utf8'), 'collision');
+  assert.equal(await fs.realpath(owned), await fs.realpath(old));
+  await fs.unlink(target);
+  assert.equal(await upgraded.skillLocation(id), target);
+  assert.deepEqual(await fs.readdir(dir), [name]);
+  assert.equal(await fs.realpath(owned), await fs.realpath(target));
+  assert.equal(await fs.readFile(replaced, 'utf8'), 'mine');
+  await upgraded.applyPreset('codex', 'review', false);
+  await assert.rejects(fs.lstat(owned), { code: 'ENOENT' });
+});
+
+test('deployment requires the actual manifest and cannot leave a partially applied preset', async (t) => {
+  const { library, home } = await fixture(t);
+  await library.install(source('ready'), 'design');
+  await library.install(source('incomplete'), 'design');
+  await fs.unlink(path.join(library.directory, 'incomplete', 'SKILL.md'));
+  await assert.rejects(library.applyPreset('codex', 'design', true), /missing files/);
+  assert.equal((await library.list()).presets.codex, undefined);
+  await assert.rejects(fs.lstat(path.join(home, '.codex/skills/ready')), { code: 'ENOENT' });
+});
+
+test('a MiniMax profile switch never reports the old profile as deployed in the new one', async (t) => {
+  const { library, home, root } = await fixture(t);
+  await library.install(source('review-tool'), 'review');
+  await library.applyPreset('minimax', 'review', true);
+  const alternate = createLibrary(root, { context: { home, platform: process.platform, env: { MINIMAX_PROFILE: 'work' } } });
+  assert.deepEqual(await alternate.appliedSkills('minimax'), []);
+  assert.deepEqual((await alternate.list()).deployed.minimax, []);
+  const old = path.join(home, '.minimax/skills/review-tool');
+  const next = path.join(home, '.minimax-work/skills/review-tool');
+  await fs.mkdir(next, { recursive: true });
+  await assert.rejects(alternate.applyPreset('minimax', 'review', true), /already exists/);
+  assert((await fs.lstat(old)).isSymbolicLink());
+  await fs.rmdir(next);
+  await alternate.applyPreset('minimax', 'review', true);
+  assert.equal(await fs.realpath(next), await fs.realpath(path.join(library.directory, 'review-tool')));
+  await assert.rejects(fs.lstat(old), { code: 'ENOENT' });
+  assert.equal((await alternate.appliedSkills('minimax')).length, 1);
+});
+
+test('an inherited preset link cannot be deleted through a different agent catalog', async (t) => {
+  const { home, root, library } = await fixture(t);
+  const context = { home, env: {}, platform: process.platform };
+  await library.install(source('lint'), 'review');
+  await library.applyPreset('codex', 'review', true);
+  const file = path.join(home, '.codex/skills/lint/SKILL.md');
+  await assert.rejects(localSkillTrashTarget('cursor', file, root, context), /agent’s skill folders/);
+  assert.equal((await library.appliedSkills('codex')).length, 1);
+  await library.applyPreset('codex', 'review', false);
+  await assert.rejects(fs.lstat(path.dirname(file)), { code: 'ENOENT' });
+});
+
+test('two agent roots that resolve to one folder cannot accept independent deployments', async (t) => {
+  const { home, library } = await fixture(t);
+  await library.install(source('lint'), 'review');
+  const shared = path.join(home, '.codex', 'skills');
+  await fs.mkdir(shared, { recursive: true });
+  await fs.mkdir(path.join(home, '.dsh'));
+  await fs.symlink(shared, path.join(home, '.dsh/skills'), process.platform === 'win32' ? 'junction' : 'dir');
+  for (const id of ['dsh', 'codex']) {
+    await assert.rejects(library.applyPreset(id, 'review', true), /shared directory/);
+  }
+  assert.deepEqual(await fs.readdir(shared), []);
 });

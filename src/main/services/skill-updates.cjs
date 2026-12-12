@@ -2,9 +2,13 @@ const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const semver = require('semver');
-const { gitSha, installSource, maxPackageBytes, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
+const { GitHubRateLimitError } = require('./github-public.cjs');
+const { repositoryTree, websiteFromKey } = require('./skill-download.cjs');
+const { ownerKey, resolveHubRow } = require('./skillhub.cjs');
+const { websitePackage } = require('./site-skills.cjs');
+const { gitSha, ignored, validRef, installSource, maxPackageBytes, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
 
-function createUpstreamLookup(request = fetch) {
+function createUpstreamLookup(request = fetch, { background = false } = {}) {
   const requests = new Map();
   function json(url) {
     if (!requests.has(url)) {
@@ -14,17 +18,17 @@ function createUpstreamLookup(request = fetch) {
           redirect: 'error',
           signal: AbortSignal.timeout(15000),
         });
-        if (!response.ok) throw new Error(`上游查询失败（HTTP ${response.status}）。`);
+        if (!response.ok) throw new Error(`Upstream lookup failed (HTTP ${response.status}).`);
         return response.json();
       })());
     }
     return requests.get(url);
   }
 
-  async function tree(repo, revision) {
-    const data = await json(`https://api.github.com/repos/${repo}/git/trees/${revision}?recursive=1`);
-    if (!gitSha.test(data.sha || '') || data.truncated || !Array.isArray(data.tree)) throw new Error('无法读取完整的 GitHub 技能目录。');
-    return data;
+  function tree(repo, revision) {
+    const key = `github:${repo}:${revision}`;
+    if (!requests.has(key)) requests.set(key, repositoryTree(repo, revision, { request, background }));
+    return requests.get(key);
   }
 
   function skillFolder(data, skill, source) {
@@ -32,29 +36,41 @@ function createUpstreamLookup(request = fetch) {
       && typeof entry.path === 'string' && safePath(entry.path) && path.posix.basename(entry.path) === 'SKILL.md');
     const folders = manifests.map(({ path: file }) => path.posix.dirname(file)).map((dir) => dir === '.' ? '' : dir);
     if (folders.includes(skill.origin?.folder)) return skill.origin.folder;
+    if (skill.origin?.explicit) throw new Error('The selected upstream folder is no longer available.');
     const matching = folders.filter((dir) => [source, skill.name].includes(path.posix.basename(dir).toLowerCase()));
     if (matching.length === 1) return matching[0];
     const preferred = preferredGitHubSkillFolder(matching, source);
     if (preferred) return preferred;
     if (!matching.length && folders.length === 1) return folders[0];
-    throw new Error('无法唯一匹配上游技能目录。');
+    throw new Error('Couldn’t identify a single upstream skill directory.');
   }
 
   function treeHash(data, folder) {
     const hash = folder ? data.tree.find((entry) => entry.type === 'tree' && entry.path === folder)?.sha : data.sha;
-    if (!gitSha.test(hash || '')) throw new Error('无法读取完整的 GitHub 技能目录。');
+    if (!gitSha.test(hash || '')) throw new Error('Couldn’t read the complete GitHub skill directory.');
     return hash;
   }
 
   return async function lookup(skill) {
+    const site = websiteFromKey(skill.key);
+    if (site) {
+      const { version } = await websitePackage(site, 'check');
+      const current = skill.origin?.version;
+      return {
+        status: current === version ? 'current' : current ? 'available' : 'compare',
+        current: current?.slice(0, 7), latest: version.slice(0, 7),
+        source: { ...site, version }, origin: { version },
+      };
+    }
     if (skill.key.startsWith('skillhub:')) {
       const name = skill.key.slice('skillhub:'.length);
       const search = new URLSearchParams({ slug: name.split('/')[1] || '', pageSize: '100' });
       const { data } = await json(`https://api.skillhub.cn/api/skills?${search}`);
       const rows = Array.isArray(data?.skills) ? data.skills : [];
-      const source = rows.map((row) => installSource('skillhub', row))
-        .find((item) => item && sourceKey(item) === skill.key);
-      if (!source) throw new Error('未找到同一发布者的 SkillHub 版本。');
+      const row = rows.find((item) => typeof item?.namespace?.canonicalName === 'string' && item.namespace.canonicalName.toLowerCase() === name)
+        ?? rows.find((item) => ownerKey(item)?.toLowerCase() === name);
+      const source = row && installSource('skillhub', await resolveHubRow(row, request));
+      if (!source) throw new Error('Couldn’t find a SkillHub version from the same publisher.');
       const current = skill.origin?.version;
       const latest = source.version;
       const status = current === latest || (semver.valid(current) && semver.valid(latest) && semver.lte(latest, current))
@@ -63,10 +79,12 @@ function createUpstreamLookup(request = fetch) {
     }
 
     const parsed = /^github:([^/]+\/[^/]+)\/([^/]+)$/.exec(skill.key);
-    if (!parsed) throw new Error('该 Skill 暂无可用的安装来源。');
+    if (!parsed) throw new Error('This skill has no usable installation source.');
     const [, repo, name] = parsed;
     sourceKey({ provider: 'skills-sh', repo, skill: name });
-    const data = await tree(repo, 'HEAD');
+    const ref = skill.origin?.ref;
+    if (ref !== undefined && !validRef(ref)) throw new Error('The upstream skill revision is invalid.');
+    const data = await tree(repo, ref || 'HEAD');
     const folder = skillFolder(data, skill, name);
     const latestTree = treeHash(data, folder);
     const currentRevision = gitSha.test(skill.origin?.revision || '') ? skill.origin.revision : '';
@@ -77,42 +95,48 @@ function createUpstreamLookup(request = fetch) {
         try {
           const previous = await tree(repo, currentRevision);
           oldTree = treeHash(previous, skillFolder(previous, skill, name));
-        } catch {
+        } catch (error) {
+          if (background && error instanceof GitHubRateLimitError) throw error;
           // A rewritten or truncated repository needs a file comparison instead.
         }
       }
     }
     return {
       status: oldTree === latestTree ? 'current' : oldTree ? 'available' : 'compare',
-      current: currentRevision ? currentRevision.slice(0, 7) : undefined,
-      latest: data.sha.slice(0, 7),
-      source: { provider: 'skills-sh', repo, skill: name, revision: data.sha, folder },
-      origin: { revision: data.sha, folder, tree: latestTree },
+      current: (oldTree || currentRevision).slice(0, 7) || undefined,
+      latest: latestTree.slice(0, 7),
+      source: { provider: 'skills-sh', repo, skill: name, revision: data.sha, folder, ...(ref && { ref }) },
+      origin: { revision: data.sha, folder, tree: latestTree, ...(ref && { ref }), ...(skill.origin?.explicit && { explicit: true }) },
     };
   };
 }
 
-async function readSkillFiles(root) {
+function unsupported(message) {
+  return Object.assign(new Error(message), { code: 'UNSUPPORTED_SKILL_CONTENT' });
+}
+
+async function readSkillFiles(root, { local = false, flat } = {}) {
   const files = new Map();
   let size = 0;
   async function walk(dir, prefix = '') {
-    for (const name of (await fs.readdir(dir)).sort()) {
-      const relative = prefix + name;
+    for (const name of flat ? [flat] : (await fs.readdir(dir)).sort()) {
+      if (local && ignored.has(name)) continue;
+      const relative = flat ? 'SKILL.md' : prefix + name;
       const file = path.join(dir, name);
       const stat = await fs.lstat(file);
-      if (!safePath(relative)) throw new Error('Skill 包包含不支持的文件路径或链接。');
-      if (stat.isDirectory()) await walk(file, relative + '/');
+      if (!safePath(relative)) throw unsupported('The skill package contains an unsupported file path or link.');
+      if (!flat && stat.isDirectory()) await walk(file, relative + '/');
       else {
-        if (!stat.isFile()) throw new Error('Skill 包包含不支持的文件路径或链接。');
-        if (files.size >= 2000 || size + stat.size > maxPackageBytes) throw new Error('Skill 内容超过大小限制。');
+        if (!stat.isFile()) throw unsupported('The skill package contains an unsupported file path or link.');
+        if (files.size >= 2000 || size + stat.size > maxPackageBytes) throw unsupported('The skill content exceeds the size limit.');
         const content = await fs.readFile(file);
         size += content.length;
-        if (size > maxPackageBytes) throw new Error('Skill 内容超过大小限制。');
+        if (size > maxPackageBytes) throw unsupported('The skill content exceeds the size limit.');
         files.set(relative, createHash('sha256').update(content).update(stat.mode & 0o100 ? 'x' : '-').digest('hex'));
       }
     }
   }
-  if (!(await fs.lstat(root)).isDirectory()) throw new Error('Skill 包包含不支持的文件路径或链接。');
+  if (!(await fs.lstat(root)).isDirectory()) throw unsupported('The skill package contains an unsupported file path or link.');
   await walk(root);
   const digest = createHash('sha256').update(JSON.stringify([...files])).digest('hex');
   return { files, digest };

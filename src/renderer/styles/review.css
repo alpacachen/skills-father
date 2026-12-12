@@ -1,0 +1,336 @@
+/* File and deployment reviews use the same hierarchy in every workflow. */
+.review-body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  font-size: var(--type-small);
+}
+
+.dialog[data-size="xl"] .dialog__body.review-body {
+  display: block;
+  padding: 20px 24px;
+  overflow: auto;
+}
+
+.dialog[data-size="xl"] .dialog__body.review-body > * + * {
+  margin-top: 18px;
+}
+
+.review-section {
+  min-width: 0;
+}
+
+.review-section > .field-label {
+  margin-bottom: 8px;
+}
+
+.review-toolbar,
+.review-line,
+.review-check,
+.review-tools,
+.review-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.review-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.review-toolbar .input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.review-toolbar .select {
+  max-width: calc(100% - 30px);
+  margin-right: auto;
+}
+
+.review-toolbar select {
+  max-width: 100%;
+  padding-right: 12px;
+  appearance: auto;
+}
+
+.review-tools {
+  flex: none;
+  gap: 5px;
+}
+
+.review-check {
+  cursor: pointer;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+  font-size: var(--type-small);
+}
+
+.review-check:has(input:disabled) {
+  cursor: default;
+}
+
+.review-check input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+
+.review-check + .review-check {
+  margin-top: 4px;
+}
+
+.review-main {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.review-line,
+.review-caption,
+.review-description,
+.review-path {
+  font-size: var(--type-caption);
+  color: var(--text-muted);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.review-line {
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+
+:is(.review-body, .review-main, .review-line, .review-row, .sync-attention) strong {
+  color: var(--text);
+  font-size: var(--type-small);
+  font-weight: 595;
+  overflow-wrap: anywhere;
+}
+
+.review-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  user-select: text;
+}
+
+.review-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.review-error {
+  padding: 8px 20px;
+  max-height: 25vh;
+  overflow: auto;
+}
+
+.review-warn {
+  color: var(--warn);
+}
+
+.review-danger {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  font-size: var(--type-caption);
+}
+
+.review-list:not(:empty) {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: clip;
+}
+
+.review-row {
+  padding: 11px 14px;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  font-size: var(--type-small);
+}
+
+.review-row + .review-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.review-row > .notice {
+  flex: 0 0 100%;
+}
+
+.review-row[data-selected="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+}
+
+.review-row [data-status="available"] {
+  color: var(--accent-text);
+}
+
+.review-row > .agent-mark {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.placement-state {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  font-size: var(--type-caption);
+  font-weight: 540;
+  line-height: 1.55;
+  text-align: end;
+}
+
+.placement-state small {
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+  font-weight: 400;
+}
+
+.placement-state[data-action="blocked"],
+.placement-state[data-action="remove"],
+.placement-state[data-action="missing"],
+.diff-origin,
+.diff-file [data-status="removed"] {
+  color: var(--danger);
+}
+
+.placement-state[data-action="add"],
+.placement-state [data-discovery="found"],
+.diff-target,
+.diff-file [data-status="added"] {
+  color: var(--success);
+}
+
+.placement-state[data-action="pending"],
+.placement-state [data-discovery="disabled"] {
+  color: var(--warn);
+}
+
+/* File paths wrap. Code preserves whitespace, with unchanged context folded. */
+.diff-view {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.diff-file,
+.diff-lines {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  overflow: clip;
+}
+
+.diff-file > button,
+.conflict-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  width: 100%;
+  text-align: left;
+  font-size: var(--type-caption);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+
+.diff-file > button:hover,
+.conflict-file:hover {
+  background: var(--surface-sunken);
+}
+
+.diff-file > button svg,
+.conflict-file svg {
+  flex: none;
+}
+
+.diff-file [aria-expanded="true"] svg,
+.conflict-file[aria-expanded="true"] svg:first-child,
+.update-result [aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.diff-file > button small {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--type-caption);
+  font-family: var(--font-sans);
+  color: var(--text-muted);
+}
+
+.diff-lines {
+  user-select: text;
+  max-height: min(50vh, 490px);
+  overflow: auto;
+  font: 12px/1.7 var(--font-mono);
+  outline-offset: -2px;
+}
+
+.diff-file .diff-lines {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 5ch 5ch 3ch 1fr;
+  min-height: 20px;
+  padding: 1px 8px 1px 0;
+}
+
+.diff-line span {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.diff-line span:nth-child(3) {
+  text-align: center;
+}
+
+.diff-line code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.diff-line[data-change="add"] {
+  background: var(--success-soft);
+}
+
+.diff-line[data-change="remove"] {
+  background: var(--danger-soft);
+}
+
+.diff-line[data-change="gap"],
+.diff-note {
+  background: var(--surface-sunken);
+}
+
+.diff-note {
+  padding: 9px 12px;
+  color: var(--text-muted);
+  font: var(--type-caption)/1.6 var(--font-sans);
+}
+
+.update-result + .update-result {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+.update-result > * + * {
+  margin-top: 12px;
+}
+
+.update-dialog {
+  --dialog-width: 980px;
+}

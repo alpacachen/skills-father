@@ -1,0 +1,155 @@
+/* --------------------------------------------------------------------------
+   Responsive
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 1120px) {
+  :root {
+    --rail-w: 206px;
+  }
+}
+
+@media (max-width: 820px) {
+  :root {
+    --rail-w: 72px;
+  }
+
+  .app-shell[data-platform="darwin"] .rail__head {
+    padding: 0 0 14px;
+  }
+
+  .rail__head {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .brand__name,
+  .nav-row__label,
+  .nav-badge {
+    display: none;
+  }
+
+  .rail__scroll {
+    padding: 4px 8px 16px;
+  }
+
+  .nav-row {
+    justify-content: center;
+    padding: 0;
+    width: 40px;
+    height: 36px;
+    margin: 0 auto;
+  }
+
+  .nav-row > svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .rail__foot-row {
+    justify-content: center;
+    flex-direction: column;
+  }
+
+  .rail__foot-row .nav-row {
+    flex: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .content-scroll {
+    padding: 12px 16px 40px;
+  }
+
+  .page-head {
+    margin-bottom: 18px;
+  }
+
+  .dialog__head {
+    flex-wrap: wrap;
+  }
+
+  .radio-grid--2 {
+    grid-template-columns: 1fr;
+  }
+
+  .radio-grid--3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .presets {
+    gap: 8px;
+  }
+
+  .presets__title {
+    margin-right: 2px;
+  }
+
+  .dialog {
+    padding: 10px;
+  }
+
+  .dialog__panel {
+    max-height: calc(100vh - 20px);
+  }
+
+  .dialog[data-size="xl"] .dialog__panel {
+    max-height: calc(100vh - 20px);
+  }
+
+  .dialog__body {
+    padding: 14px 16px;
+  }
+
+  .dialog__head {
+    padding: 14px 14px 10px 16px;
+  }
+
+  .dialog__foot {
+    padding: 10px 16px;
+  }
+
+  .preview--files {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .preview--files .files {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-height: none;
+    padding: 8px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .file-search {
+    margin-bottom: 0;
+  }
+
+  .preview--files .files button {
+    width: auto;
+    flex: none;
+    align-items: center;
+    padding: 5px 9px;
+    white-space: nowrap;
+  }
+
+  .preview--files .files button span {
+    overflow: hidden;
+    max-width: 42vw;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

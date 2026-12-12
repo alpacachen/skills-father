@@ -1,0 +1,20 @@
+{
+  "en": {
+    "recycleBin": "Move to Recycle Bin",
+    "trash": "Move to Trash",
+    "cancel": "Cancel",
+    "confirm": "{action} “{name}”?",
+    "sharingImpact": "Other agents that use this path may also be affected.",
+    "linkEffect": "This removes the link. The source files stay available.",
+    "removeFromPresets": "This skill will be removed from {names} and its Skills Father links will be removed."
+  },
+  "zh-CN": {
+    "recycleBin": "移到回收站",
+    "trash": "移到废纸篓",
+    "cancel": "取消",
+    "confirm": "将「{name}」{action}？",
+    "sharingImpact": "使用同一路径的其他 Agent 也可能受到影响。",
+    "linkEffect": "移除的是本机链接，源技能文件仍可使用。",
+    "removeFromPresets": "这个技能会从「{names}」预设中移除，Skills Father 为它创建的 Agent 链接也会一并移除。"
+  }
+}

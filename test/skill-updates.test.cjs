@@ -22,7 +22,7 @@ test('SkillHub checks the exact publisher and ignores earlier versions', async (
   assert.equal(update.source.name, '@publisher/tool');
   assert.equal(update.latest, '1.2.0');
   assert.equal((await lookup({ key: 'skillhub:@publisher/tool', origin: { version: '1.3.0' } })).status, 'current');
-  await assert.rejects(lookup({ key: 'skillhub:@another-owner/tool' }), /同一发布者/);
+  await assert.rejects(lookup({ key: 'skillhub:@another-owner/tool' }), /same publisher/);
 });
 
 test('GitHub compares the skill folder tree and shares HEAD requests for the repository', async () => {
@@ -86,7 +86,7 @@ async function fixture(t, legacy = false) {
   const library = createLibrary(root, { context, fetchSkill: download, makeLookup });
   const initial = await library.install(source, 'development');
   const [skill] = initial.skills;
-  const canonical = path.join(root, 'skills', skill.id, skill.name);
+  const canonical = path.join(root, 'skills', skill.name);
   return { root, home, canonical, skill, library, setUpstream: (version) => { upstream = version; },
     setPresentation: (value) => { presentation = value; }, downloads: () => downloads };
 }
@@ -122,7 +122,7 @@ test('review and apply update in place, preserving group links, labels, and orig
   ]);
   assert.equal(await fs.readFile(path.join(canonical, 'SKILL.md'), 'utf8'), 'Release 1.0.0');
   await fs.writeFile(path.join(canonical, 'SKILL.md'), 'My local edit');
-  await assert.rejects(library.applyUpdate(skill.id, original.token), /本机技能已变化/);
+  await assert.rejects(library.applyUpdate(skill.id, original.token), /The local skill changed/);
   const reviewed = await library.previewUpdate(skill.id);
   assert.equal(reviewed.localChanges, true);
   const updated = await library.applyUpdate(skill.id, reviewed.token);
@@ -150,7 +150,7 @@ test('recovering an interrupted directory swap restores the last committed versi
   const history = path.join(root, 'previous', skill.id, token);
   await fs.mkdir(history, { recursive: true });
   await fs.writeFile(path.join(root, '.pending-skill-update.json'),
-    JSON.stringify({ id: skill.id, token, origin: JSON.stringify({ version: '1.1.0' }) }));
+    JSON.stringify({ id: skill.id, token, named: true, origin: JSON.stringify({ version: '1.1.0' }) }));
   await fs.rename(canonical, path.join(history, 'tool'));
   await fs.mkdir(canonical);
   await fs.writeFile(path.join(canonical, 'SKILL.md'), 'Uncommitted');
@@ -158,4 +158,59 @@ test('recovering an interrupted directory swap restores the last committed versi
   assert.equal(restored.skills[0].origin.version, '1.0.0');
   assert.equal(await fs.readFile(path.join(canonical, 'SKILL.md'), 'utf8'), 'Release 1.0.0');
   await assert.rejects(fs.stat(path.join(root, '.pending-skill-update.json')), { code: 'ENOENT' });
+});
+
+test('checks shared across an in-flight install also cover the new skill', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-check-'));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const library = createLibrary(root, {
+    context: { home: root, env: {}, platform: process.platform },
+    fetchSkill: async ({ skill }, dir) => {
+      await fs.writeFile(path.join(dir, 'SKILL.md'), skill);
+      return { name: skill, description: 'Example' };
+    },
+    makeLookup: () => async ({ name }) => {
+      started.resolve();
+      await release.promise;
+      return { status: 'current', latest: name };
+    },
+  });
+  const sourceFor = (skill) => ({ provider: 'skills-sh', repo: 'example/tools', skill });
+  await library.install(sourceFor('first'), 'review');
+  const first = library.checkUpdates();
+  await started.promise;
+  await library.install(sourceFor('second'), 'review');
+  const second = library.checkUpdates();
+  release.resolve();
+  await first;
+  assert.deepEqual((await second).map(({ latest }) => latest), ['first', 'second']);
+});
+
+test('background checks refresh only changed entries and never suppress a manual check', async (t) => {
+  const { createUpdateCatalog } = require('../src/main/services/update-catalog.cjs');
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const item = (id) => ({ id, name: id, key: 'github:example/tools/' + id, origin: { tree: '1'.repeat(40) } });
+  const state = { skills: [item('first')] };
+  const calls = [];
+  const catalog = createUpdateCatalog({
+    read: () => structuredClone(state), serialize: (task) => task(),
+    makeLookup: (_, { background }) => async (skill) => {
+      calls.push([skill.id, background]);
+      return { status: 'current', current: 'a', latest: 'a' };
+    },
+  });
+  await catalog.check('background');
+  state.skills.push(item('second'));
+  await catalog.check('background');
+  assert.deepEqual(calls, [['first', true], ['second', true]]);
+  state.skills[1].origin.tree = '2'.repeat(40);
+  await catalog.check('background');
+  assert.deepEqual(calls.slice(2), [['second', true]]);
+  t.mock.timers.tick(5 * 60_000);
+  await catalog.check('background');
+  assert.deepEqual(calls.slice(3), [['first', true], ['second', true]]);
+  await Promise.all([catalog.check('background'), catalog.check(), catalog.check()]);
+  assert.deepEqual(calls.slice(5), [['first', false], ['second', false]]);
 });

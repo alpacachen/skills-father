@@ -1,8 +1,9 @@
-import { Check, Copy, LoaderCircle, X } from 'lucide-react';
+import { Check, CircleAlert, Copy, LoaderCircle, X } from 'lucide-react';
 import {
   createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type ComponentPropsWithRef, type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useLanguage } from './i18n';
 
 /* ------------------------------------------------------------------ Button */
@@ -43,29 +44,33 @@ export function Dialog({ open, onOpenChange, size = 'md', className, children }:
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const closing = useRef<number | undefined>(undefined);
+  const [mounted, setMounted] = useState(open);
   const titleId = useId();
 
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     if (open) {
-      window.clearTimeout(closing.current);
+      setMounted(true);
       if (!element.open) element.showModal();
       delete element.dataset.state;
     } else if (element.open) {
       element.dataset.state = 'closing';
-      closing.current = window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
         delete element.dataset.state;
         element.close();
-      }, 150);
+        setMounted(false);
+      }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 150);
+      return () => window.clearTimeout(timer);
     }
-    return () => window.clearTimeout(closing.current);
   }, [open]);
 
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
 
-  return (
+  // Keep nested pickers out of the parent dialog's layout and skip closed
+  // dialog trees for off-screen cards in a long marketplace result.
+  if (!open && !mounted) return null;
+  return createPortal(
     <CloseContext.Provider value={close}>
       <TitleIdContext.Provider value={titleId}>
         <dialog
@@ -73,14 +78,19 @@ export function Dialog({ open, onOpenChange, size = 'md', className, children }:
           className="dialog"
           data-size={size}
           aria-labelledby={titleId}
-          onCancel={(event) => { event.preventDefault(); onOpenChange(false); }}
-          onClose={() => { if (open) onOpenChange(false); }}
+          onCancel={(event) => {
+            if (event.target !== event.currentTarget) return;
+            event.preventDefault();
+            onOpenChange(false);
+          }}
+          onClose={(event) => { if (event.target === event.currentTarget && open) onOpenChange(false); }}
           onClick={(event) => { if (event.target === ref.current) onOpenChange(false); }}
         >
           <div className={className ? `dialog__panel ${className}` : 'dialog__panel'}>{children}</div>
         </dialog>
       </TitleIdContext.Provider>
-    </CloseContext.Provider>
+    </CloseContext.Provider>,
+    document.body,
   );
 }
 
@@ -101,7 +111,7 @@ export function DialogHeader({ title, description, actions, children }: {
         {children}
       </div>
       {actions && <div className="dialog__head-actions">{actions}</div>}
-      <button type="button" className="dialog-close" aria-label={t('关闭')} onClick={close}>
+      <button type="button" className="dialog-close" aria-label={t('Close')} onClick={close}>
         <X size={16} aria-hidden="true" />
       </button>
     </header>
@@ -133,7 +143,7 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
     <button type="button" className="copy-btn" data-copied={copied || undefined} onClick={() => void copy()}
-      aria-label={label ?? t('复制路径')} title={copied ? t('已复制') : (label ?? t('复制路径'))}>
+      aria-label={label ?? t('Copy path')} title={copied ? t('Copied') : (label ?? t('Copy path'))}>
       {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
     </button>
   );
@@ -157,5 +167,27 @@ export function RadioTile({ name, checked, onChange, children }: {
       <input type="radio" name={name} checked={checked} onChange={onChange} />
       {children}
     </label>
+  );
+}
+
+export function Status({ children, tone }: { children: ReactNode; tone?: 'error' }) {
+  if (tone === 'error') {
+    return (
+      <div role="alert" className="notice" data-tone="error">
+        <CircleAlert size={14} aria-hidden="true" />
+        <div>{children}</div>
+      </div>
+    );
+  }
+  return <p role="status" className="status-line">{children}</p>;
+}
+
+export function EmptyState({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
+  return (
+    <div className="empty" role="status">
+      {icon}
+      <p><strong>{title}</strong></p>
+      {children && <p>{children}</p>}
+    </div>
   );
 }

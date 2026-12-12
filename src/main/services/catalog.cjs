@@ -191,6 +191,32 @@ async function groupSkills(catalog, applied) {
   return { ...catalog, skills, presetSkills: presetSkills.filter((skill) => !skill.original || matched.has(skill)) };
 }
 
+// An inherited placement must resolve to the same manifest. Never infer
+// ownership from the name or hide another author's local skill.
+async function identifyInherited(skills, placements) {
+  const references = placements.filter((row) => row.via && row.action === 'linked');
+  if (!references.length) return skills;
+  const files = new Map();
+  const normalize = (file) => process.platform === 'win32' ? file.toLowerCase() : file;
+  await Promise.all(references.map(async (row) => {
+    const file = path.join(row.path, 'SKILL.md');
+    const real = await fs.realpath(file).catch(() => null);
+    if (real) files.set(normalize(file), { real: normalize(real), row });
+  }));
+  return Promise.all(skills.map(async (skill) => {
+    if (!path.isAbsolute(skill.path)) return skill;
+    const manifest = /\.md$/i.test(skill.path) ? skill.path : path.join(skill.path, 'SKILL.md');
+    const real = await fs.realpath(manifest).catch(() => null);
+    if (!real) return skill;
+    const location = normalize(real);
+    const match = files.get(normalize(manifest)) || (location === normalize(manifest) &&
+      [...files.values()].find((item) => item.real === location));
+    if (!match || match.real !== location) return skill;
+    const { via, ownerName, id } = match.row;
+    return { ...skill, inherited: { owner: via, agentName: ownerName || via, skill: id } };
+  }));
+}
+
 async function withGlobalSkillSources(skills, { home } = machineContext()) {
   if (!skills.length) return skills;
   const directory = path.join(home, '.agents');
@@ -213,4 +239,4 @@ async function withGlobalSkillSources(skills, { home } = machineContext()) {
   }));
 }
 
-module.exports = { groupSkills, normalizeRows, readCatalog, withGlobalSkillSources };
+module.exports = { groupSkills, identifyInherited, normalizeRows, readCatalog, withGlobalSkillSources };

@@ -118,10 +118,10 @@ test('local skill removal targets a dedicated directory, a link, or a flat manif
   const aliased = { ...context, env: { OPENCODE_CONFIG_DIR: alias } };
   const physical = await fs.realpath(flat);
   assert.equal((await localSkillTrashTarget('opencode', physical, protectedRoot, aliased)).target, physical);
-  await assert.rejects(target(path.join(central, 'SKILL.md')), /Agent 技能目录/);
+  await assert.rejects(target(path.join(central, 'SKILL.md')), /agent’s skill folders/);
   await fs.mkdir(path.join(central, 'nested'));
   await fs.writeFile(path.join(central, 'nested', 'SKILL.md'), '# Nested');
-  await assert.rejects(target(path.join(link, 'nested', 'SKILL.md')), /Agent 技能目录/);
+  await assert.rejects(target(path.join(link, 'nested', 'SKILL.md')), /agent’s skill folders/);
 });
 
 test('detects a Windows npm CLI and desktop app while ignoring leftover skill directories', async (t) => {

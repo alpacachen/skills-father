@@ -23,7 +23,7 @@ test('SkillHub keeps both description languages and the namespaced installation 
     data: { skills: [{
       name: 'Example',
       description: 'English description',
-      description_zh: '中文描述',
+      description_zh: '\u4e2d\u6587\u63cf\u8ff0',
       iconUrl,
       namespace: { canonicalName: '@example/find-skill' },
       version: '1.2.0',
@@ -31,7 +31,7 @@ test('SkillHub keeps both description languages and the namespaced installation 
   }));
   const [skill] = await searchMarket('skillhub', '');
   assert.equal(skill.description, 'English description');
-  assert.equal(skill.descriptionZh, '中文描述');
+  assert.equal(skill.descriptionZh, '\u4e2d\u6587\u63cf\u8ff0');
   assert.equal(skill.iconUrl, iconUrl);
   assert.equal(skill.sourceUrl, 'https://skillhub.cn/skills/@example/find-skill');
   assert.deepEqual(skill.install, { provider: 'skillhub', name: '@example/find-skill', version: '1.2.0', iconUrl });
@@ -66,9 +66,9 @@ test('SkillHub source links prefer an upstream repository or a safe external pag
 test('SkillHub uses live categories and combines category, search and sort on the server', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => {
     if (url.pathname === '/api/v1/categories') return Response.json({ items: [
-      { key: 'data-analysis', name: '数据分析', nameEn: 'Data Analysis', active: true, sortOrder: 4 },
+      { key: 'data-analysis', name: '\u6570\u636e\u5206\u6790', nameEn: 'Data Analysis', active: true, sortOrder: 4 },
       { key: 'retired', name: 'Old category', active: false, sortOrder: 1 },
-      { key: 'dev-programming', name: '开发编程', nameEn: 'Development', active: true, sortOrder: 3 },
+      { key: 'dev-programming', name: '\u5f00\u53d1\u7f16\u7a0b', nameEn: 'Development', active: true, sortOrder: 3 },
     ] });
     assert.equal(url.searchParams.get('sortBy'), 'stars');
     assert.equal(url.searchParams.get('category'), 'data-analysis');
@@ -110,4 +110,100 @@ test('skills.sh topic search uses the curated skill list and retains repository 
   assert.equal(skills.length, 1);
   assert.deepEqual(skills[0].install, { provider: 'skills-sh', repo: 'example/skills', skill: 'react' });
   assert.equal(skills[0].popularity, null);
+});
+
+test('pagination respects SkillHub pages, large leaderboard chunks and cumulative search limits', async (t) => {
+  const { searchPage } = require('../src/main/services/market.cjs');
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url);
+    const size = Number(url.searchParams.get('limit') || url.searchParams.get('pageSize') || 28);
+    const skills = Array.from({ length: size }, (_, i) => ({ name: 'skill-' + i }));
+    return Response.json(url.hostname === 'api.skillhub.cn' ? { data: { skills, total: 39 } } : { skills, hasMore: true });
+  });
+  const first = await searchPage('skills-sh', '');
+  assert.equal(first.skills.length, 24);
+  const next = await searchPage('skills-sh', '', { cursor: first.next });
+  assert.equal(next.skills.length, 4);
+  assert.equal(next.skills[0].name, 'skill-24');
+  assert.equal(urls.length, 1);
+  await searchPage('skills-sh', '', { cursor: next.next });
+  assert.equal(urls.at(-1).pathname, '/api/skills/all-time/1');
+  const second = await searchPage('skills-sh', 'abc', { cursor: { skip: 24 } });
+  assert.equal(second.skills[0].name, 'skill-24');
+  assert.equal(urls.at(-1).searchParams.get('limit'), '48');
+  const hub = await searchPage('skillhub', '', { cursor: { page: 1 } });
+  assert.equal(urls.at(-1).searchParams.get('page'), '2');
+  assert.equal(hub.next, null);
+  await assert.rejects(searchPage('skills-sh', '', { cursor: { page: -1 } }));
+});
+
+test('repository watches expose safe skill paths and reject a truncated upstream listing', async (t) => {
+  const { repositoryFolders } = require('../src/main/services/market.cjs');
+  let truncated = false;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ sha: 'a'.repeat(40), truncated,
+    tree: ['SKILL.md', 'skills/a/SKILL.md', 'node_modules/x/SKILL.md', '../outside/SKILL.md', 'README.md']
+      .map((path) => ({ path, mode: '100644', type: 'blob' })) }));
+  assert.deepEqual(await repositoryFolders('Owner/Example'), { repo: 'owner/example', folders: ['', 'skills/a'] });
+  truncated = true;
+  await assert.rejects(repositoryFolders('owner/example'), /complete/);
+});
+
+test('a later search page keeps high-popularity arrivals when ranking cumulative results', async (t) => {
+  const { searchPage } = require('../src/main/services/market.cjs');
+  t.mock.method(globalThis, 'fetch', async (url) => Response.json({
+    skills: Array.from({ length: Number(url.searchParams.get('limit')) }, (_, i) => ({
+      name: 'item-' + i, skillId: 'item-' + i, source: 'studio/tools', installs: i,
+    })),
+  }));
+  const first = await searchPage('skills-sh', 'item', { sort: 'installs' });
+  const second = await searchPage('skills-sh', 'item', { sort: 'installs', cursor: first.next });
+  assert.equal(second.skills[0].name, 'item-47');
+  assert.equal(new Set([...first.skills, ...second.skills].map((item) => item.name)).size, 48);
+});
+
+test('matching across markets requires the same GitHub repository and slug', async () => {
+  const { identityKeys, mergeResults, isRepository } = await import('../src/renderer/marketIdentity.mts');
+  const { parseRepository } = require('../src/main/services/source-records.cjs');
+  const fromSh = { name: 'Notes', install: { provider: 'skills-sh', repo: 'Owner/Repo', skill: 'notes' } };
+  const fromHub = { name: 'Notes', sourceUrl: 'https://github.com/owner/repo', install: { provider: 'skillhub', name: '@studio/notes', version: '1' } };
+  const [id] = identityKeys(fromSh);
+  assert(identityKeys(fromHub).includes(id));
+  assert(!identityKeys({ ...fromHub, sourceUrl: 'https://github.com/other/repo' }).includes(id));
+  assert(!identityKeys({ ...fromHub, install: { ...fromHub.install, name: '@studio/quotes' } }).includes(id));
+  assert.equal(mergeResults([fromSh], [fromSh]).length, 1);
+  for (const input of ['owner/repo', 'github.com/Owner/Repo', 'https://github.com/owner/repo.git', 'git@github.com:owner/repo.git']) {
+    assert(isRepository(input));
+    assert.equal(parseRepository(input).repo, 'owner/repo');
+  }
+  assert(!isRepository('something about design'));
+});
+
+test('pasted URLs go to the repository validator even when they are not valid GitHub sources', async () => {
+  const { isRepository } = await import('../src/renderer/marketIdentity.mts');
+  const { parseRepository } = require('../src/main/services/source-records.cjs');
+  for (const input of ['https://user:example@github.com/org/repo', 'https://example.com/a?key=example', 'ssh://example.com/org/repo', 'git@other:org/repo']) {
+    assert(isRepository(input));
+    assert.throws(() => parseRepository(input), /Enter a GitHub/);
+  }
+});
+
+test('bulk selection caps large imports and keeps explicit choices outside a filter', async () => {
+  const { batchLimit, bulkSelection, importOptions } = await import('../src/renderer/importSelection.mts');
+  const many = Array.from({ length: 510 }, (_, i) => String(i));
+  const batch = bulkSelection(['other'], many);
+  assert.equal(batch.ids.length, batchLimit);
+  assert.equal(batch.ids[0], 'other');
+  assert.equal(batch.limited, true);
+  assert.deepEqual(bulkSelection(batch.ids, many.slice(0, batchLimit - 1)).ids, ['other']);
+  const entries = [
+    { name: 'same', id: 'one', inLibrary: 'same', placements: [{ replace: true }] },
+    { name: 'same', id: 'two', inLibrary: 'different' },
+    { name: 'another', id: 'three', key: 'local:1' },
+  ];
+  const options = importOptions(entries, { skills: [{ name: 'same', key: 'local:1' }] });
+  assert.equal(options.variants.get('same').length, 2);
+  assert(options.canSelect(entries[0]));
+  assert(!options.canSelect(entries[1]));
+  assert(!options.canSelect(entries[2]));
 });

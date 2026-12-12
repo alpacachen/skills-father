@@ -1,17 +1,45 @@
-import type { DesktopApi } from './types';
+import type { DesktopApi, ImportSession } from './types';
 
-export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' | 'onUpdateChanged'>;
+export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' | 'onUpdateChanged' | 'onSyncAttention' | 'dropImport'> & {
+  dropImport(path: string): Promise<ImportSession>;
+};
 
 export const channels = {
+  usage: 'library:usage',
+  previewChange: 'library:preview-change',
+  commitChange: 'library:commit-change',
+  organize: 'import:organize',
+  inspectRepository: 'import:inspect-repository',
+  inspectFile: 'import:inspect-file',
+  dropImport: 'import:drop-import',
+  previewImport: 'import:preview-import',
+  applyImport: 'import:apply-import',
+  closeImport: 'import:close-import',
+  readImport: 'import:read-import',
+  compareImports: 'import:compare-imports',
+  cleanBroken: 'import:clean-broken',
+  sourceHints: 'library:source-hints',
+  previewSource: 'library:preview-source',
+  attachSource: 'library:attach-source',
+  versions: 'library:versions',
+  previewRestore: 'library:preview-restore',
+  versionChanges: 'library:version-changes',
+  applyUpdates: 'library:apply-updates',
+  setUpdatePolicy: 'library:set-update-policy',
+  repositoryFolders: 'market:repository-folders',
+  syncReview: 'sync:sync-review',
+  compareSync: 'sync:compare-sync',
+  approveSync: 'sync:approve-sync',
+  exportSyncCopy: 'sync:export-sync-copy',
+  openSyncCopies: 'sync:open-sync-copies',
+  syncAttention: 'sync:sync-attention',
   detect: 'agents:detect',
   skills: 'agents:skills',
   readAgentSkill: 'agents:read-skill',
   revealAgentSkill: 'agents:reveal-skill',
   trashAgentSkill: 'agents:trash-skill',
-  importAgentSkill: 'agents:import-skill',
   marketCategories: 'market:categories',
   searchMarket: 'market:search',
-  githubAvatar: 'skills:github-avatar',
   readMarketSkill: 'market:read-skill',
   library: 'library:list',
   readLibrarySkill: 'library:read-skill',
@@ -20,6 +48,7 @@ export const channels = {
   readPreviewFile: 'preview:read-file',
   closeSkillPreview: 'preview:close',
   openPreviewLink: 'preview:open-link',
+  // Only background requests may reuse recently verified versions.
   checkSkillUpdates: 'library:check-updates',
   previewSkillUpdate: 'library:preview-update',
   discardSkillUpdate: 'library:discard-update',
@@ -27,10 +56,6 @@ export const channels = {
   install: 'library:install',
   editTag: 'library:edit-tag',
   removeTag: 'library:remove-tag',
-  editSkillTag: 'library:skill-tag',
-  applyPreset: 'library:apply-preset',
-  integrations: 'integrations:read',
-  saveIntegrations: 'integrations:save',
   updateStatus: 'updates:status',
   checkUpdates: 'updates:check',
   downloadUpdate: 'updates:download',
@@ -40,14 +65,15 @@ export const channels = {
   beginBackupLogin: 'backup:begin',
   cancelBackupLogin: 'backup:cancel',
   disconnectBackup: 'backup:disconnect',
-  runBackup: 'backup:run',
-  restoreBackup: 'backup:restore',
+  syncLibrary: 'library:sync',
+  openLibraryFolder: 'library:open-folder',
   openDeviceLogin: 'backup:open-device',
   openBackupRepository: 'backup:open-repository',
 } as const satisfies Record<keyof Requests, string>;
 
 export const notifications = {
   agentChanged: 'agents:changed',
+  syncAttention: 'sync:attention-changed',
   libraryRestored: 'library:restored',
   updateChanged: 'updates:changed',
 } as const;

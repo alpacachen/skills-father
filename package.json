@@ -2,23 +2,33 @@
   "name": "skills-father",
   "version": "0.1.1",
   "private": true,
+  "license": "MIT",
+  "author": "alpacachen",
   "description": "Manage and share skills across coding agents.",
+  "repository": "https://github.com/alpacachen/skills-father.git",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev --watch",
-    "start": "npm run typecheck && electron-vite preview",
+    "dev": "install-electron && electron-vite dev --watch",
+    "start": "install-electron && npm run typecheck && electron-vite preview",
     "build": "npm run typecheck && electron-vite build",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
+    "check": "node scripts/check-source-language.cjs && npm test && npm run build",
     "test": "node --test",
     "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never -c.mac.identity=-",
-    "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never"
+    "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never",
+    "cli": "node skills/skills-father/scripts/skills-father.cjs"
   },
   "dependencies": {
+    "diff": "8.0.4",
     "electron-updater": "6.8.12",
+    "ipaddr.js": "2.5.0",
+    "isomorphic-git": "1.45.7",
     "semver": "^7.8.6",
+    "tar": "8.1.7",
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@noble/hashes": "1.8.2",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -43,6 +53,7 @@
     "files": [
       "out/**/*",
       "package.json",
+      "LICENSE",
       {
         "from": "node_modules",
         "to": "licenses",
@@ -55,9 +66,26 @@
     ],
     "mac": {
       "category": "public.app-category.developer-tools"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "skills/skills-father",
+        "to": "skills/skills-father"
+      }
+    ]
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "bin": {
+    "skills-father": "skills/skills-father/scripts/skills-father.cjs"
+  },
+  "overrides": {
+    "tar@7": "$tar",
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    },
+    "minimatch@9": "11.0.12",
+    "minimatch@10": "11.0.12"
   }
 }

@@ -1,0 +1,86 @@
+# Architecture
+
+```mermaid
+flowchart LR
+    UI[React renderer] --> Bridge[Typed preload API]
+    Bridge --> IPC[Trusted main-process handlers]
+    IPC --> Catalog[Agent inventory and catalog]
+    IPC --> Library[Serialized skill library]
+    CLI[Local desktop client] --> Commands[Preview and apply commands]
+    Commands --> Library
+    IPC --> Market[Market and package readers]
+    IPC --> Updates[Desktop updater]
+    IPC --> Backup[GitHub sync coordinator]
+    Backup --> Library
+    Library --> Disk[Canonical files and agent links]
+```
+
+## Process boundaries
+
+| Module | Owns |
+| --- | --- |
+| `main/index.ts` | Window lifecycle, renderer origin and background sync ticks |
+| `main/ipc.ts` | Sender validation, catalog selection checks, IPC wiring and OS dialogs |
+| `services/inventory.cjs` and `catalog.cjs` | Installed-agent detection, manifests, skill origins and grouping |
+| `main/workspace-ipc.ts` | Reviews, import sessions, updates, restore and conflict dialogs |
+| `services/deployment.cjs` | Shared impact planning, indirect readers, owned link checks and native discovery evidence |
+| `services/organizer.cjs` and `source-records.cjs` | Local groups, broken links, source hints and public GitHub URL parsing |
+| `services/import-sessions.cjs` and `transfers.cjs` | Scoped import entries, adoption staging and recovery journal |
+| `services/update-catalog.cjs` and `versions.cjs` | Offer lookup, source attachment, batch replacement and local history |
+| `services/sync-review.cjs`, `sensitive.cjs` and `file-diff.cjs` | Upload review, sensitive content checks, conflict copies and bounded text comparisons |
+| `services/cli-server.cjs` and `commands.cjs` | Local socket, short-lived plans and calls into the desktop library |
+| `services/library.cjs` | Persisted library state and the serialized filesystem transitions |
+| `services/skill-download.cjs` | Validated market sources, GitHub folder resolution and bounded downloads |
+| `services/github-public.cjs` and `github-directory.cjs` | Anonymous REST cooldowns and the optional Git directory fallback |
+| `services/site-network.cjs` and `site-skills.cjs` | Public HTTPS requests, website discovery, lazy files and content verification |
+| `services/skillhub.cjs` | Publisher verification for incomplete listings and compatibility with slug-only headers |
+| `services/skill-package.cjs` and `tar-entries.cjs` | Manifest selection, archive extraction and preview file safety |
+| `services/app-updates.cjs` | Desktop update states and packaged feed validation |
+| `services/github-backup.cjs` | Account and repository selection, synchronization policy and status |
+| `services/library-sync.cjs` | Three-way file merge, portable metadata and local commit |
+| `services/git-files.cjs` and `git-remote.cjs` | Filesystem operations, Git objects and authenticated transport |
+| `services/github-client.cjs` and `github-credentials.cjs` | GitHub transport and the encrypted credential format |
+| `shared/` and `preload/` | Typed request names and the renderer's allowed capabilities |
+
+The renderer has no direct filesystem or secret access. It sends typed operations through preload. Main resolves local paths, checks ownership before destructive actions, and emits status changes for the renderer.
+
+## Market previews and downloads
+
+Preview and installation share one archive resolver. For a GitHub skill, it looks up the explicit folder or `skills/<slug>` first. For other layouts, a complete tree can identify a unique matching directory or the preferred shared variant. The download uses the directory’s tree SHA, so the ZIP contains only that directory. Read `SKILL.md` at the ZIP root and keep the original repository path and tree SHA for update checks. Store a tree SHA separately from a commit ID.
+
+Load GitHub avatars from the image CDN. Preview, installation, repository subscriptions, update checks and the release lookup share the anonymous API budget. After GitHub reports an exhausted budget, honor its reset time or retry interval. Account sync uses separate authenticated requests.
+
+Automatic update checks reuse a verified result for five minutes while the skill ID, name, source, version and update policy stay the same. A new live website download or Git folder download already supplied a content hash. A manual check bypasses this cache. A changed skill, a failed lookup or an expired entry is eligible for another check.
+
+During a rate limit an interactive request can use an existing Git executable for a shallow, bare, blobless clone of the public repository. Read only Git object IDs and directory entries, in a temporary home with no user configuration, credential helpers or hooks. Discard the temporary directory after every attempt. A pinned revision must match the commit or root tree that Git returned. Never substitute a moving branch for a pinned revision. Background update lookups must not launch Git for every installed repository during a rate limit.
+
+If the tree API cannot resolve a folder or the archive host cannot serve a tree, the repository ZIP goes through the existing manifest selector. Whole-repository imports still inspect all skills. SkillHub uses its versioned package. Concurrent requests share the transfer, while each preview owns its own ZIP reader. All paths keep the size, entry count and path checks.
+
+### Website listings on skills.sh
+
+A publisher can be a domain or a GitHub repository. A website skill keeps its own `well-known:<host>/<skill>` key throughout bookmarks, deployment, updates and sync. Never infer identity from a display name. A topic URL containing `/site/<host>/<skill>` identifies a website too.
+
+1. Look up `/.well-known/agent-skills/index.json`, then the legacy `/.well-known/skills/index.json`. A publisher may use a project subdirectory. Read the path from the [skills.sh install URL](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) only when the domain matches. Treat page content as text and never execute a command.
+2. The [discovery format](https://github.com/cloudflare/agent-skills-discovery-rfc) uses a single document or archive with a SHA-256 digest. Resolve relative URLs against the index and verify the bytes before parsing. Parse ZIP and bounded gzip tar entries in memory. File writes go through the library staging area.
+3. Legacy file lists load `SKILL.md` first. The viewer can request only listed files. Installation waits for every entry. Updates hash the ordered paths and file contents, including attachments. If the upstream version changes between checking and staging, require a new check.
+4. Use public HTTPS with no account credentials. Filter addresses during connection establishment and check the origin of every redirect. Keep the file count and aggregate size limits across concurrent downloads. If a listing disappears, link to its market page and leave the installed copy alone.
+
+### SkillHub
+
+Some community listings omit the namespace or have an outdated version. Match the publisher and slug on the publisher-specific SkillHub page before accepting its release. A bare slug can belong to another publisher. If an archive declares only a matching `slug`, insert `name` in the staged copy and validate the resulting header. Keep the original fields and body. An existing invalid name or a mismatched slug still fails validation.
+
+## Library and presets
+
+The library lives under Electron's `userData/library`. `library.json` records skill identity, tags, enabled presets and owned links. The canonical directory is `skills/<name>/`. On first access, `library-layout.cjs` moves older UUID-wrapped folders and rewires owned links with a resumable journal. A link in an agent's independent directory points to that directory. Windows uses junctions.
+
+The storage schema uses `tags` for the preset definitions and `presets` for enabled memberships per agent. Each skill belongs to one preset. Installing, deleting or moving a skill recomputes affected membership and updates existing deployments. A preset can exist without being enabled on any agent. Shared discovery directories and collisions are checked before deployment.
+
+Adoption copies a valid skill into the library, stages the original beside its old location, applies preset links and commits the index. Recovery rolls back links and restores the original when the index wasn't committed. A committed adoption discards the staged original through the OS trash, or unlinks the staged external link. Updates preserve the managed directory path and keep a local previous version. Removal has a separate recovery journal.
+
+## Review and testing
+
+Changes to deployment should cover an existing library and an active preset, with collisions and retries where the behavior changes. Keep synchronized metadata independent of physical agent paths. A GitHub sync resolves deployments anew for detected agents.
+
+English is the source language in React and services. The renderer's `locales/` directory contains Chinese translations. Native dialog copy lives in `main/locales/`. Preserve external user text, including Markdown and author-provided descriptions, without applying interface translation to it.
+
+See [workflows and CLI](workflows.md) for user-facing behavior and the [preset acceptance tests](core-flow-testing.md) for the desktop checklist and native agent cache behavior.

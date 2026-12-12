@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'electron-vite';
+import { defineConfig, loadEnv } from 'electron-vite';
 import type { Plugin } from 'vite';
 
 const developmentNonce = randomBytes(16).toString('base64');
@@ -33,11 +33,23 @@ const desktopCsp: Plugin = {
   },
 };
 
-export default defineConfig(({ command }) => ({
+function githubDefines(mode: string, development: boolean) {
+  const env = loadEnv(mode, process.cwd(), 'SKILLS_FATHER_');
+  return {
+    'process.env.SKILLS_FATHER_GITHUB_CLIENT_ID': JSON.stringify(env.SKILLS_FATHER_GITHUB_CLIENT_ID?.trim() || ''),
+    // A developer's proxy must never become the default in a distributed build.
+    ...(development && {
+      'process.env.SKILLS_FATHER_GITHUB_PROXY': JSON.stringify(env.SKILLS_FATHER_GITHUB_PROXY?.trim() || ''),
+    }),
+  };
+}
+
+export default defineConfig(({ command, mode }) => ({
   main: {
     // yauzl-promise only uses crc32. Bundle it with Node's implementation so
     // the packaged app does not need a different native addon for each CPU.
     resolve: { alias: { '@node-rs/crc32': 'node:zlib' } },
+    define: githubDefines(mode, command === 'serve'),
   },
   preload: {},
   renderer: {

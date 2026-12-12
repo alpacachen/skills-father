@@ -2,19 +2,18 @@ const fs = require('node:fs/promises');
 const { constants, createReadStream, createWriteStream } = require('node:fs');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
-const { parse } = require('yaml');
+const { headerWindow, maxManifestBytes, parseManifest, readHeader } = require('./skill-manifest.cjs');
 const { fromBuffer } = require('yauzl-promise');
+const { hubManifest } = require('./skillhub.cjs');
+const { tarEntries } = require('./tar-entries.cjs');
+const { websitePackage, writeWebsiteFiles } = require('./site-skills.cjs');
+const {
+  canonical, download, gitSha, ignored, maxPackageBytes, preferredGitHubSkillFolder, readBytes,
+  repository, safePath, skillArchive, slug, sourceKey, validRef, websiteFromKey, websiteSource,
+} = require('./skill-download.cjs');
 
-const part = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}';
-const repository = new RegExp(`^${part}/${part}$`);
-const canonical = new RegExp(`^@${part}/${part}$`);
-const slug = new RegExp(`^${part}$`);
-const gitSha = /^[a-f0-9]{40}$/i;
-const maxPackageBytes = 64 * 1024 * 1024;
 const maxDocumentBytes = 1024 * 1024;
-const maxManifestBytes = 128 * 1024;
 const maxImageBytes = 4 * 1024 * 1024;
-const ignored = new Set(['.git', 'node_modules', '__MACOSX']);
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const skillHubIconOrigins = new Set([
   'https://skillhub-1388575217.cos.accelerate.myqcloud.com',
@@ -24,15 +23,18 @@ const skillHubIconOrigins = new Set([
 ]);
 
 function installSource(provider, row) {
-  if (provider === 'skillhub' && canonical.test(row.namespace?.canonicalName || '') && slug.test(row.version || '')) {
+  if (provider === 'skillhub' && typeof row?.namespace?.canonicalName === 'string' && canonical.test(row.namespace.canonicalName)
+      && typeof row.version === 'string' && slug.test(row.version)) {
     const upstreamUrl = normalizeUpstreamUrl(row.upstream_url);
     const iconUrl = normalizeSkillHubIcon(row.iconUrl);
     return { provider, name: row.namespace.canonicalName, version: row.version,
       ...(upstreamUrl && { upstreamUrl }), ...(iconUrl && { iconUrl }) };
   }
-  if (provider === 'skills-sh' && repository.test(row.source || '') && slug.test(row.skillId || '')) {
+  if (provider === 'skills-sh' && typeof row?.source === 'string' && repository.test(row.source)
+      && typeof row.skillId === 'string' && slug.test(row.skillId)) {
     return { provider, repo: row.source, skill: row.skillId };
   }
+  if (provider === 'skills-sh') return websiteSource(row?.source, row?.skillId);
   return null;
 }
 
@@ -40,14 +42,6 @@ function normalizeSkillHubIcon(value) {
   if (typeof value !== 'string' || value.length > 2048) return undefined;
   const url = URL.parse(value);
   return url && skillHubIconOrigins.has(url.origin) && !url.username && !url.password ? url.href : undefined;
-}
-
-function sourceKey(source) {
-  if (source?.provider === 'skillhub' && typeof source.name === 'string' && canonical.test(source.name)
-      && typeof source.version === 'string' && slug.test(source.version)) return `skillhub:${source.name.toLowerCase()}`;
-  if (source?.provider === 'skills-sh' && typeof source.repo === 'string' && repository.test(source.repo)
-      && typeof source.skill === 'string' && slug.test(source.skill)) return `github:${source.repo.toLowerCase()}/${source.skill.toLowerCase()}`;
-  throw new Error('该 Skill 暂无可用的安装来源。');
 }
 
 function normalizeUpstreamUrl(value) {
@@ -63,6 +57,8 @@ function normalizeUpstreamUrl(value) {
 
 function skillSourceUrl(key, upstreamUrl) {
   if (typeof key !== 'string') return undefined;
+  const website = websiteFromKey(key);
+  if (website) return `https://${website.host}`;
   if (key.startsWith('skillhub:')) {
     const name = key.slice('skillhub:'.length);
     return normalizeUpstreamUrl(upstreamUrl) ?? (canonical.test(name) ? `https://skillhub.cn/skills/${name}` : undefined);
@@ -78,100 +74,86 @@ function skillPresentation(key, upstreamUrl, storedIcon) {
   const sourceUrl = skillSourceUrl(key, upstreamUrl);
   const name = typeof key === 'string' && key.startsWith('skillhub:') ? key.slice('skillhub:'.length) : '';
   const github = /^https:\/\/github\.com\/([^/]+)\/([^/]+)$/.exec(sourceUrl || '');
-  const publisher = canonical.test(name) ? name : github?.slice(1).join('/');
+  const publisher = canonical.test(name) ? name : github?.slice(1).join('/') ?? websiteFromKey(key)?.host;
   const iconUrl = name ? normalizeSkillHubIcon(storedIcon) : undefined;
   return { ...(sourceUrl && { sourceUrl }), ...(publisher && { publisher }),
     ...(github && { githubAuthor: github[1] }), ...(iconUrl && { iconUrl }) };
 }
 
-async function download(source) {
-  const options = { signal: AbortSignal.timeout(40000), redirect: 'manual' };
-  let response;
-  if (source.provider === 'skillhub') {
-    const url = new URL('https://api.skillhub.cn/api/v1/download');
-    url.searchParams.set('slug', source.name);
-    url.searchParams.set('version', source.version);
-    response = await fetch(url, options);
-    if (response.status >= 300 && response.status < 400) {
-      const target = new URL(response.headers.get('location'), url);
-      if (target.origin !== 'https://skillhub-1388575217.cos.accelerate.myqcloud.com') {
-        throw new Error('SkillHub 返回了未知的下载地址。');
-      }
-      await response.body?.cancel();
-      response = await fetch(target, options);
-    }
-  } else {
-    response = await fetch(`https://codeload.github.com/${source.repo}/zip/${source.revision || 'HEAD'}`, options);
-  }
-  if (!response.ok || !response.body) throw new Error('暂时无法下载该 Skill。');
-  return readBytes(response.body, maxPackageBytes);
+async function readManifest(entry, hubSlug) {
+  if (entry.uncompressedSize > maxPackageBytes) return null;
+  const header = await readHeader(await entry.openReadStream());
+  return parseManifest(header) ?? (hubSlug ? hubManifest(header, hubSlug) : null);
 }
 
-async function readBytes(stream, limit) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of stream) {
-    size += chunk.length;
-    if (size > limit) throw new Error('Skill 包或文件超过大小限制。');
-    chunks.push(chunk);
+async function localManifest(file) {
+  const stream = createReadStream(file, { flags: constants.O_RDONLY | (constants.O_NOFOLLOW || 0) });
+  const parsed = parseManifest(await readHeader(stream));
+  if (!parsed || !safePath(parsed.metadata.name)) {
+    throw Object.assign(new Error('Check the Markdown header and skill name. The YAML header must fit within 128 KiB.'), {
+      code: 'INVALID_SKILL_MANIFEST',
+    });
   }
-  return Buffer.concat(chunks, size);
-}
-
-async function readManifest(entry, limit) {
-  if (entry.uncompressedSize > limit) return null;
-  const text = (await readBytes(await entry.openReadStream(), limit)).toString('utf8');
-  return parseManifest(text);
-}
-
-function parseManifest(text) {
-  const yaml = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text)?.[1];
-  if (!yaml || Buffer.byteLength(yaml) > maxManifestBytes) return null;
-  try {
-    const value = parse(yaml, { maxAliasCount: 0 });
-    if (typeof value?.name === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.name) && value.name.length <= 64) {
-      return {
-        metadata: { name: value.name, description: typeof value.description === 'string' ? value.description : '' },
-      };
-    }
-  } catch {
-    // An invalid SKILL.md elsewhere in the source repository is not a candidate.
-  }
-  return null;
+  return parsed.metadata;
 }
 
 function entryType(entry) {
   return (entry.externalFileAttributes >>> 16) & 0o170000;
 }
 
-function safePath(relative) {
-  const parts = relative.split('/');
-  return parts.every((name) => name && name !== '.' && name !== '..' && !/[<>:"\\|?*\x00-\x1f]|[. ]$/.test(name)
-    && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name));
-}
-
-function preferredGitHubSkillFolder(folders, name) {
-  return [`skills/${name}`, `.agents/skills/${name}`].find((folder) => folders.includes(folder));
-}
-
-async function inspectPackage(source, blob, limit) {
-  const zip = await fromBuffer(blob, { strictFilenames: true, supportMacArchive: false });
+async function openArchive(source, blob) {
+  if (blob.length > maxPackageBytes) throw new Error('The skill package or file exceeds the size limit.');
+  const compressedTar = source.provider === 'well-known' && blob[0] === 0x1f && blob[1] === 0x8b;
+  const zip = compressedTar ? await tarEntries(blob) : await fromBuffer(blob, {
+    strictFilenames: true, supportMacArchive: false,
+  }).catch((error) => {
+    if (source.provider === 'well-known') throw new Error('The website returned an invalid skill archive.');
+    throw error;
+  });
   try {
     const files = [];
     let count = 0;
     for await (const entry of zip) {
-      if (++count > 25000) throw new Error('源压缩包包含太多文件。');
+      if (++count > 25000) throw new Error('The source archive contains too many files.');
       if (entry.filename.endsWith('/')) continue;
       const filename = source.provider === 'skills-sh' ? entry.filename.slice(entry.filename.indexOf('/') + 1) : entry.filename;
       if (!filename || filename.split('/').some((name) => ignored.has(name))) continue;
       files.push({ filename, entry });
     }
     const manifests = files.filter(({ filename, entry }) => path.posix.basename(filename) === 'SKILL.md' && entryType(entry) !== 0o120000);
-    const expected = source.provider === 'skills-sh' ? source.skill : source.name.split('/')[1];
+    return { zip, files, manifests };
+  } catch (error) {
+    await zip.close();
+    throw error;
+  }
+}
+
+async function listArchive(source, blob) {
+  const { zip, manifests } = await openArchive(source, blob);
+  try {
+    const entries = [];
+    let total = 0;
+    for (const { filename, entry } of manifests) {
+      if (!safePath(filename) || entry.uncompressedSize > maxPackageBytes) continue;
+      total += Math.min(entry.uncompressedSize, headerWindow);
+      if (total > maxPackageBytes || entries.length >= 2000) throw new Error('The source archive contains too many files.');
+      const item = await readManifest(entry);
+      if (!item || !safePath(item.metadata.name)) continue;
+      const folder = path.posix.dirname(filename);
+      entries.push({ ...item.metadata, folder: folder === '.' ? '' : folder });
+    }
+    return entries;
+  } finally { await zip.close(); }
+}
+
+async function inspectPackage(source, blob) {
+  const { zip, files, manifests } = await openArchive(source, blob);
+  try {
+    const expected = source.provider !== 'skillhub' ? source.skill : source.name.split('/')[1];
     let candidates = manifests.filter(({ filename }) => path.posix.basename(path.posix.dirname(filename)) === expected);
-    if (source.provider === 'skills-sh' && typeof source.folder === 'string') {
+    if (source.provider !== 'skillhub' && typeof source.folder === 'string') {
       candidates = manifests.filter(({ filename }) => filename === (source.folder ? `${source.folder}/SKILL.md` : 'SKILL.md'));
-      if (!candidates.length) throw new Error('在安装包中无法唯一定位此 Skill。');
+      if (!candidates.length) throw new Error('Couldn’t identify a single matching skill in the package.');
     } else if (source.provider === 'skillhub') {
       const rootManifest = manifests.find(({ filename }) => filename === 'SKILL.md');
       if (rootManifest) candidates = [rootManifest];
@@ -183,20 +165,26 @@ async function inspectPackage(source, blob, limit) {
       const preferred = candidates.filter(({ filename }) => folder && filename === `${folder}/SKILL.md`);
       if (preferred.length === 1) {
         const [candidate] = preferred;
-        const manifest = await readManifest(candidate.entry, limit);
+        const manifest = await readManifest(candidate.entry);
         if (manifest) matched.push({ ...candidate, ...manifest });
       }
     }
     if (!matched.length) {
       for (const candidate of candidates.length ? candidates : manifests.slice(0, 250)) {
-        const manifest = await readManifest(candidate.entry, limit);
+        const manifest = await readManifest(candidate.entry, source.provider === 'skillhub' ? expected : undefined);
+        if (!manifest && candidates.length === 1) {
+          throw new Error('Check the Markdown header and skill name. The YAML header must fit within 128 KiB.');
+        }
         if (!manifest || (!candidates.length && manifest.metadata.name !== expected)) continue;
         matched.push({ ...candidate, ...manifest });
         if (matched.length > 1) break;
       }
     }
-    if (matched.length !== 1) throw new Error('在安装包中无法唯一定位此 Skill。');
+    if (matched.length !== 1) throw new Error('Couldn’t identify a single matching skill in the package.');
     const selected = matched[0];
+    if (source.provider === 'well-known' && selected.metadata.name !== expected) {
+      throw new Error('The website returned a different skill. Check the source and try again.');
+    }
     const folder = path.posix.dirname(selected.filename);
     const prefix = folder === '.' ? '' : `${folder}/`;
     return { zip, selected, prefix, files };
@@ -207,7 +195,7 @@ async function inspectPackage(source, blob, limit) {
 }
 
 async function extractSkill(source, blob, destination) {
-  const { zip, selected, prefix, files } = await inspectPackage(source, blob, maxManifestBytes);
+  const { zip, selected, prefix, files } = await inspectPackage(source, blob);
   try {
     let total = 0;
     let written = 0;
@@ -215,22 +203,29 @@ async function extractSkill(source, blob, destination) {
     for (const { filename, entry } of files) {
       if (!filename.startsWith(prefix)) continue;
       const relative = filename.slice(prefix.length);
-      if (!safePath(relative) || (entryType(entry) && entryType(entry) !== 0o100000)) throw new Error('Skill 包包含不支持的文件路径或链接。');
-      if (paths.has(relative.toLowerCase())) throw new Error('Skill 包包含重复路径。');
-      paths.add(relative.toLowerCase());
-      if (++written > 2000 || total + entry.uncompressedSize > maxPackageBytes) throw new Error('Skill 内容超过大小限制。');
+      if (!safePath(relative) || (entryType(entry) && entryType(entry) !== 0o100000)) throw new Error('The skill package contains an unsupported file path or link.');
+      if (paths.has(relative.normalize('NFC').toLowerCase())) throw new Error('The skill package contains duplicate paths.');
+      paths.add(relative.normalize('NFC').toLowerCase());
+      if (++written > 2000 || total + entry.uncompressedSize > maxPackageBytes) throw new Error('The skill content exceeds the size limit.');
       const file = path.join(destination, ...relative.split('/'));
       await fs.mkdir(path.dirname(file), { recursive: true });
       const input = await entry.openReadStream();
+      if (selected.insertion && entry === selected.entry) {
+        const { offset, bytes } = selected.insertion;
+        const body = await readBytes(input, maxPackageBytes - total - bytes.length);
+        total += body.length + bytes.length;
+        await fs.writeFile(file, Buffer.concat([body.subarray(0, offset), bytes, body.subarray(offset)]), { flag: 'wx' });
+        continue;
+      }
       input.on('data', (chunk) => {
         total += chunk.length;
-        if (total > maxPackageBytes) input.destroy(new Error('Skill 内容超过大小限制。'));
+        if (total > maxPackageBytes) input.destroy(new Error('The skill content exceeds the size limit.'));
       });
       await pipeline(input, createWriteStream(file, { flags: 'wx', mode: (entry.externalFileAttributes >>> 16) & 0o100 ? 0o755 : 0o644 }));
     }
     const origin = source.provider === 'skillhub'
       ? { version: source.version }
-      : { folder: prefix.slice(0, -1), ...(gitSha.test(zip.comment || '') ? { revision: zip.comment } : {}) };
+      : { folder: prefix.slice(0, -1), ...(source.ref && { ref: source.ref }), ...(gitSha.test(zip.comment || '') ? { revision: zip.comment } : {}) };
     return { ...selected.metadata, origin };
   } finally {
     await zip.close();
@@ -238,13 +233,17 @@ async function extractSkill(source, blob, destination) {
 }
 
 async function downloadSkill(source, directory) {
-  sourceKey(source);
-  if (source.provider === 'skills-sh' &&
-      (source.revision !== undefined && !gitSha.test(source.revision) ||
-        source.folder !== undefined && (typeof source.folder !== 'string' || source.folder && !safePath(source.folder)))) {
-    throw new Error('Skill 的上游版本标识无效。');
+  if (source?.provider === 'well-known') {
+    const bundle = await websitePackage(source, 'install');
+    const metadata = bundle.blob ? await extractSkill(source, bundle.blob, directory) : await writeWebsiteFiles(bundle, directory);
+    return { ...metadata, origin: { version: bundle.version } };
   }
-  return extractSkill(source, await download(source), directory);
+  const { selection, blob, scope } = await skillArchive(source);
+  const metadata = await extractSkill(selection, blob, directory);
+  if (scope) {
+    metadata.origin = { ...scope, ...(source.ref && { ref: source.ref }), ...(source.revision && { revision: source.revision }) };
+  }
+  return metadata;
 }
 
 /** @returns {Promise<import('../../shared/types').SkillFile>} */
@@ -263,18 +262,32 @@ async function previewFile(file, size, openStream) {
 }
 
 async function readMarketSkill(source) {
-  sourceKey(source);
-  const selection = source.provider === 'skillhub'
-    ? { provider: source.provider, name: source.name, version: source.version }
-    : { provider: source.provider, repo: source.repo, skill: source.skill };
-  const { zip, selected, prefix, files } = await inspectPackage(selection, await download(selection), maxDocumentBytes);
+  if (source?.provider === 'well-known') {
+    const bundle = await websitePackage(source, 'preview');
+    if (bundle.blob) return readArchiveSkill(source, bundle.blob);
+    if (!bundle.files || !bundle.read) throw new Error('Couldn’t find this skill file.');
+    return {
+      entry: 'SKILL.md', files: bundle.files, close: bundle.close,
+      async read(file) {
+        if (!bundle.files.includes(file)) throw new Error('Couldn’t find this skill file.');
+        const bytes = await bundle.read(file);
+        return previewFile(file, bytes.length, () => [bytes]);
+      },
+    };
+  }
+  const { selection, blob } = await skillArchive(source);
+  return readArchiveSkill(selection, blob);
+}
+
+async function readArchiveSkill(selection, blob) {
+  const { zip, selected, prefix, files } = await inspectPackage(selection, blob);
   const entries = new Map();
   try {
     for (const { filename, entry } of files) {
       if (!filename.startsWith(prefix) || (entryType(entry) && entryType(entry) !== 0o100000)) continue;
       const relative = filename.slice(prefix.length);
       if (!safePath(relative)) continue;
-      if (entries.has(relative)) throw new Error('Skill 包包含重复路径。');
+      if (entries.has(relative)) throw new Error('The skill package contains duplicate paths.');
       entries.set(relative, entry);
     }
     const entry = selected.filename.slice(prefix.length);
@@ -283,7 +296,7 @@ async function readMarketSkill(source) {
       files: [...entries.keys()].sort(),
       async read(file) {
         const item = entries.get(file);
-        if (!item) throw new Error('找不到该技能文件。');
+        if (!item) throw new Error('Couldn’t find this skill file.');
         return previewFile(file, item.uncompressedSize, () => item.openReadStream());
       },
       close: () => zip.close(),
@@ -295,13 +308,13 @@ async function readMarketSkill(source) {
 }
 
 async function localSkillLocation(location, allowFlat = false) {
-  if (typeof location !== 'string' || !path.isAbsolute(location)) throw new Error('找不到本机 SKILL.md。');
+  if (typeof location !== 'string' || !path.isAbsolute(location)) throw new Error('Couldn’t find the local SKILL.md.');
   const stat = await fs.stat(location).catch(() => null);
   const file = stat?.isDirectory() ? path.join(location, 'SKILL.md') : location;
   const entry = path.basename(file);
   const bundle = entry.toLowerCase() === 'skill.md';
   if ((!bundle && !(allowFlat && /\.md$/i.test(entry))) || !(await fs.lstat(file).catch(() => null))?.isFile()) {
-    throw new Error('找不到本机 SKILL.md。');
+    throw new Error('Couldn’t find the local SKILL.md.');
   }
   return { root: await fs.realpath(path.dirname(file)), entry, bundle };
 }
@@ -313,7 +326,7 @@ async function readLocalSkill(location, allowFlat = false) {
 
   async function walk(dir, prefix = '') {
     for (const item of await fs.readdir(dir, { withFileTypes: true })) {
-      if (++count > 25000) throw new Error('技能目录包含太多文件。');
+      if (++count > 25000) throw new Error('The skill folder contains too many files to preview.');
       const relative = prefix + item.name;
       if (ignored.has(item.name) || !safePath(relative)) continue;
       if (item.isDirectory()) await walk(path.join(dir, item.name), relative + '/');
@@ -326,12 +339,12 @@ async function readLocalSkill(location, allowFlat = false) {
     entry,
     files: [...files].sort(),
     async read(relative) {
-      if (!files.has(relative)) throw new Error('找不到该技能文件。');
+      if (!files.has(relative)) throw new Error('Couldn’t find this skill file.');
       const target = await fs.realpath(path.join(root, ...relative.split('/')));
       const inside = path.relative(root, target);
-      if (!safePath(inside.split(path.sep).join('/'))) throw new Error('找不到该技能文件。');
+      if (!safePath(inside.split(path.sep).join('/'))) throw new Error('Couldn’t find this skill file.');
       const stat = await fs.lstat(target);
-      if (!stat.isFile()) throw new Error('找不到该技能文件。');
+      if (!stat.isFile()) throw new Error('Couldn’t find this skill file.');
       return previewFile(relative, stat.size, () => createReadStream(target));
     },
   };
@@ -339,28 +352,28 @@ async function readLocalSkill(location, allowFlat = false) {
 
 async function copyLocalSkill(location, allowFlat, destination) {
   const { root, entry, bundle } = await localSkillLocation(location, allowFlat).catch(() => {
-    throw new Error('找不到本机技能的原始文件。');
+    throw new Error('Couldn’t find the original skill files.');
   });
   const staging = await fs.realpath(destination);
   const relativeStaging = path.relative(root, staging);
   if (bundle && !path.isAbsolute(relativeStaging) && relativeStaging.split(path.sep)[0] !== '..') {
-    throw new Error('不能将技能库目录导入自身。');
+    throw new Error('The library folder cannot be imported into itself.');
   }
   const paths = new Set();
   let total = 0;
 
   async function copy(file, relative, stat) {
     const key = relative.normalize('NFC').toLowerCase();
-    if (!stat.isFile() || !safePath(relative)) throw new Error('Skill 包包含不支持的文件路径或链接。');
-    if (paths.has(key)) throw new Error('Skill 包包含重复路径。');
+    if (!stat.isFile() || !safePath(relative)) throw new Error('The skill package contains an unsupported file path or link.');
+    if (paths.has(key)) throw new Error('The skill package contains duplicate paths.');
     paths.add(key);
-    if (paths.size > 2000 || total + stat.size > maxPackageBytes) throw new Error('Skill 内容超过大小限制。');
+    if (paths.size > 2000 || total + stat.size > maxPackageBytes) throw new Error('The skill content exceeds the size limit.');
     const target = path.join(staging, ...relative.split('/'));
     await fs.mkdir(path.dirname(target), { recursive: true });
     const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
     try {
       const current = await handle.stat();
-      if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino) throw new Error('本机技能文件已变化，请重试。');
+      if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino) throw new Error('The original skill files changed. Try again.');
       const bytes = await readBytes(handle.createReadStream({ autoClose: false }), maxPackageBytes - total);
       total += bytes.length;
       await fs.writeFile(target, bytes, { flag: 'wx', mode: stat.mode & 0o100 ? 0o755 : 0o644 });
@@ -370,11 +383,11 @@ async function copyLocalSkill(location, allowFlat, destination) {
   }
 
   async function walk(directory, prefix = '') {
-    if (path.relative(directory, await fs.realpath(directory))) throw new Error('Skill 包包含不支持的文件路径或链接。');
+    if (path.relative(directory, await fs.realpath(directory))) throw new Error('The skill package contains an unsupported file path or link.');
     for (const name of await fs.readdir(directory)) {
       if (ignored.has(name)) continue;
       const relative = prefix + name;
-      if (!safePath(relative)) throw new Error('Skill 包包含不支持的文件路径或链接。');
+      if (!safePath(relative)) throw new Error('The skill package contains an unsupported file path or link.');
       const file = path.join(directory, name);
       const stat = await fs.lstat(file);
       if (stat.isDirectory()) await walk(file, `${relative}/`);
@@ -388,12 +401,10 @@ async function copyLocalSkill(location, allowFlat, destination) {
     const file = path.join(root, entry);
     await copy(file, 'SKILL.md', await fs.lstat(file));
   }
-  const parsed = parseManifest((await readBytes(createReadStream(manifest), maxManifestBytes)).toString('utf8'));
-  if (!parsed || !safePath(parsed.metadata.name)) throw new Error('本机技能缺少有效的技能名称。');
-  return parsed.metadata;
+  return localManifest(manifest);
 }
 
 module.exports = {
-  copyLocalSkill, downloadSkill, extractSkill, installSource, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, readMarketSkill,
+  download, listArchive, validRef, localManifest, parseManifest, maxManifestBytes, readArchiveSkill, ignored, copyLocalSkill, downloadSkill, extractSkill, installSource, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, readMarketSkill,
   skillPresentation, sourceKey, safePath, gitSha, maxPackageBytes, preferredGitHubSkillFolder,
 };

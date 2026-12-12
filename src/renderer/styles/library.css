@@ -1,0 +1,75 @@
+/* Preset management */
+.tag-list {
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  list-style: none;
+}
+
+.tag-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.tag-list li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.tag-list__name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tag-picker .radio-tile {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: var(--r-sm);
+}
+
+.inline-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--danger);
+  font-size: var(--type-caption);
+}
+
+.inline-confirm button {
+  color: var(--danger);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.inline-confirm button + button {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.tag-edit-form {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tag-edit-form .input {
+  min-width: 0;
+  flex: 1;
+}

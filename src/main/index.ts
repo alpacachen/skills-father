@@ -10,6 +10,9 @@ const development = devServer?.protocol === 'http:' && devServer.hostname === '1
 const rendererUrl = development ? new URL('/index.html', devServer) : pathToFileURL(rendererFile);
 rendererUrl.searchParams.set('platform', process.platform);
 
+// Packaged apps use the OS icon. In development the executable belongs to Electron.
+const developmentIcon = app.isPackaged ? undefined : path.join(app.getAppPath(), 'build', 'icon.png');
+
 app.setName('Skills Father');
 if (process.platform === 'win32') app.setAppUserModelId('app.skillsfather.desktop');
 
@@ -34,7 +37,8 @@ function createWindow(onClosed: () => void) {
     height,
     minWidth: Math.min(620, width),
     minHeight: Math.min(440, height),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0b0d' : '#fbfbfa',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#131317' : '#fbfaf7',
+    ...(developmentIcon && process.platform !== 'darwin' && { icon: developmentIcon }),
     title: 'Skills Father',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 19 } } : {}),
@@ -65,11 +69,15 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   void app.whenReady().then(() => {
+    if (developmentIcon) app.dock?.setIcon(developmentIcon);
     const ipc = registerIpc(isTrusted);
     const openWindow = () => createWindow(ipc.closeWindow);
     openWindow();
-    void ipc.tickBackup();
-    setInterval(() => { void ipc.tickBackup(); }, 15 * 60 * 1000).unref();
+    const syncLibrary = async () => {
+      await ipc.tickBackup();
+      setTimeout(syncLibrary, 5 * 60 * 1000).unref();
+    };
+    void syncLibrary();
 
     app.on('activate', () => {
       if (!mainWindow) openWindow();

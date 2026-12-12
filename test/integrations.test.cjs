@@ -5,20 +5,17 @@ const path = require('node:path');
 const test = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createGitHubBackup } = require('../src/main/services/github-backup.cjs');
-const { createGitHubAvatarLookup, latestRelease } = require('../src/main/services/integrations.cjs');
+const { latestRelease } = require('../src/main/services/integrations.cjs');
+const { createLibrary } = require('../src/main/services/library.cjs');
+const { gitServer } = require('./helpers/git.cjs');
+const { issueCredentials } = require('../src/main/services/github-credentials.cjs');
 
-test('GitHub avatar lookup shares requests for the same author and accepts only the avatar CDN', async () => {
-  const requests = [];
-  const lookup = createGitHubAvatarLookup(async (url) => {
-    requests.push(url);
-    return Response.json({ avatar_url: url.endsWith('/owner')
-      ? 'https://avatars.githubusercontent.com/u/123?v=4' : 'https://other.example/123' });
-  });
-  const avatar = 'https://avatars.githubusercontent.com/u/123?v=4&s=64';
-  assert.deepEqual(await Promise.all([lookup('Owner'), lookup('owner')]), [avatar, avatar]);
-  assert.equal(await lookup('owner/..'), undefined);
-  assert.equal(await lookup('other'), undefined);
-  assert.deepEqual(requests, ['https://api.github.com/users/owner', 'https://api.github.com/users/other']);
+test('author images use only the avatar CDN and never require the GitHub REST API', async () => {
+  const { githubAvatarUrl } = await import('../src/renderer/marketIdentity.mts');
+  assert.equal(githubAvatarUrl('Example-Owner'), 'https://avatars.githubusercontent.com/example-owner?s=64');
+  for (const value of [undefined, '', 'a'.repeat(40), 'owner/..', 'a?b', 'example.org', 'a@b']) {
+    assert.equal(githubAvatarUrl(value), undefined);
+  }
 });
 
 test('release checks compare stable SemVer and use the configured public GitHub repository', async () => {
@@ -37,7 +34,61 @@ test('release checks compare stable SemVer and use the configured public GitHub 
   assert.equal((await latestRelease('owner/..', '1.10.0', async () => assert.fail('invalid repo requested'))).status, 'unconfigured');
 });
 
-test('device authorization creates a private repository, backs up and recovers to a second profile', async (t) => {
+test('sync refreshes an expired token and refuses to write to public or replaced repositories', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-father-refresh-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const safeStorage = {
+    encryptString: (value) => Buffer.from(value).reverse(),
+    decryptString: (value) => Buffer.from(value).reverse().toString(),
+  };
+  const clientId = 'TestClient12345';
+  const file = path.join(dir, 'github-backup.json');
+  const server = await gitServer(dir);
+  await server.seed({ 'README.md': 'Sample' });
+  await fs.writeFile(file, JSON.stringify({
+    login: 'sample', repositoryId: 42,
+    ...issueCredentials(safeStorage, clientId, { access_token: 'old', refresh_token: 'refresh', expires_in: 0 }),
+  }));
+  let lastRequest;
+  let refreshed = 0;
+  let pushes = 0;
+  let repo = { id: 42, private: true, default_branch: 'main' };
+  const request = async (url, options) => {
+    if (url === 'https://github.com/login/oauth/access_token') {
+      assert.equal(options.body.get('client_id'), clientId);
+      assert.equal(options.body.get('grant_type'), 'refresh_token');
+      assert.equal(options.body.get('refresh_token'), 'refresh');
+      refreshed++;
+      return Response.json({ access_token: 'new', refresh_token: 'new-refresh', expires_in: 3600 });
+    }
+    if (url.includes('.git/')) {
+      assert.equal(options.headers.Authorization, 'Basic ' + Buffer.from('x-access-token:new').toString('base64'));
+      if (url.endsWith('/git-receive-pack')) pushes++;
+      return server.request(url, options);
+    }
+    assert.equal(options.headers.Authorization, 'Bearer new');
+    lastRequest = url;
+    if (url.endsWith('/skills-father-backup')) return Response.json(repo);
+    assert.fail('Unexpected GitHub URL');
+  };
+  const service = createGitHubBackup({ directory: dir, clientId, safeStorage, request, installedAgents: async () => [],
+    library: createLibrary(path.join(dir, 'library')),
+  });
+  const initial = await service.sync();
+  assert.equal(initial.review.first, true);
+  assert.equal(pushes, 0);
+  assert.equal((await service.approve(initial.review.token, [])).notice.kind, 'success');
+  assert.equal(refreshed, 1);
+  assert.equal(pushes, 1);
+  assert.equal((await fs.readFile(file, 'utf8')).includes('new-refresh'), false);
+  for (repo of [{ id: 42, private: false }, { id: 43, private: true }]) {
+    assert.equal((await service.sync()).notice.kind, 'error');
+    assert(lastRequest.endsWith('/skills-father-backup'));
+    assert.equal(pushes, 1);
+  }
+});
+
+test('device authorization creates a private repository, syncs files to a second profile', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-father-sync-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const oauthClient = 'TestClient12345';
@@ -45,9 +96,9 @@ test('device authorization creates a private repository, backs up and recovers t
   const profileOne = path.join(dir, 'one');
   const profileTwo = path.join(dir, 'two');
   let exists = false;
-  let file;
-  let rawDownload = false;
-  let puts = 0;
+  const server = await gitServer(dir);
+  await server.seed({ 'README.md': 'Private library' });
+  let pushes = 0;
   let restored = 0;
   const safeStorage = {
     isEncryptionAvailable: () => true,
@@ -56,6 +107,10 @@ test('device authorization creates a private repository, backs up and recovers t
   };
   async function request(url, options) {
     const { pathname, hostname } = new URL(url);
+    if (pathname.includes('.git/')) {
+      if (url.endsWith('/git-receive-pack')) pushes++;
+      return server.request(url, options);
+    }
     if (hostname === 'github.com') {
       assert.equal(options.body.get('client_id'), oauthClient);
       if (pathname === '/login/device/code') {
@@ -73,80 +128,56 @@ test('device authorization creates a private repository, backs up and recovers t
       assert.equal(options.method, 'POST');
       assert.equal(JSON.parse(options.body).private, true);
       exists = true;
-      return Response.json({ private: true });
+      return Response.json({ private: true, id: 12345, default_branch: 'main' });
     }
     const repo = '/repos/sample/skills-father-backup';
-    if (pathname === repo) return exists ? Response.json({ private: true }) : new Response(null, { status: 404 });
-    if (pathname === `${repo}/git/blobs/${file?.sha}`) {
-      assert.equal(options.headers.Accept, 'application/vnd.github.raw+json');
-      return new Response(Buffer.from(file.content, 'base64'));
-    }
-    assert.equal(pathname, `${repo}/contents/skills-father.snapshot.json.gz`);
-    if (options.method === 'PUT') {
-      const body = JSON.parse(options.body);
-      assert.equal(body.sha, file?.sha);
-      const content = Buffer.from(body.content, 'base64');
-      file = { type: 'file', encoding: 'base64', sha: String(++puts).repeat(40), size: content.length, content: body.content };
-      return Response.json({ content: { sha: file.sha } });
-    }
-    if (!file) return new Response(null, { status: 404 });
-    return Response.json(rawDownload ? { ...file, encoding: 'none', content: '' } : file);
+    if (pathname === repo) return exists ? Response.json({ private: true, id: 12345, default_branch: 'main' }) : new Response(null, { status: 404 });
+    assert.fail('Unexpected GitHub URL');
   }
 
-  const firstBytes = Buffer.from('snapshot 1');
-  let bytes = firstBytes;
-  const installedAgents = async () => ['codex'];
-  const skill = { id: 'first-skill' };
-  const first = createGitHubBackup({ directory: profileOne, request, safeStorage, installedAgents,
-    library: { list: async () => ({ skills: [skill] }), snapshot: async () => bytes } });
-  const device = await first.begin(oauthClient);
+  const installedAgents = async () => [];
+  const library = createLibrary(path.join(profileOne, 'library'));
+  await fs.mkdir(library.directory, { recursive: true });
+  await fs.writeFile(path.join(library.directory, 'notes'), 'First');
+  const first = createGitHubBackup({ directory: profileOne, clientId: oauthClient, request, safeStorage, installedAgents, library });
+  const device = await first.begin();
   assert.equal(device.device.code, 'ABCD-1234');
   assert(!JSON.stringify(device).includes('secret-device-code'));
 
   async function completed(backup) {
     for (let attempt = 0; attempt < 100; attempt++) {
       const state = await backup.status();
-      if (state.notice && !state.working && !state.device) return state;
+      if ((state.notice || state.review) && !state.working && !state.device) return state;
       await delay(50);
     }
     assert.fail('GitHub login did not complete');
   }
 
-  const connection = await completed(first);
+  const review = await completed(first);
+  assert.equal(review.review.first, true);
+  assert.equal(review.lastSync, null);
+  assert.equal(pushes, 0);
+  assert(first.review(review.review.token).files.some((file) => file.path === 'notes'));
+  const connection = await first.approve(review.review.token, []);
   assert.equal(connection.login, 'sample');
   assert.equal(connection.notice.kind, 'success');
-  assert(connection.lastBackup);
-  assert.equal(puts, 1);
+  assert(connection.lastSync);
+  assert.equal(pushes, 1);
   const credential = JSON.parse(await fs.readFile(path.join(profileOne, 'github-backup.json'), 'utf8')).encrypted;
   assert.notEqual(Buffer.from(credential, 'base64').toString(), oauthToken);
-  bytes = Buffer.from('snapshot 2');
+  await fs.writeFile(path.join(library.directory, 'notes'), 'Second');
   await first.tick();
-  assert.equal(puts, 1);
-  assert.equal((await first.backup()).notice.kind, 'success');
-  assert.equal(puts, 2);
+  assert.equal(pushes, 1);
+  assert.equal((await first.sync()).notice.kind, 'success');
+  assert.equal(pushes, 2);
 
-  rawDownload = true;
-  let received;
-  const second = createGitHubBackup({ directory: profileTwo, request, safeStorage, installedAgents,
-    onRestore: () => { restored++; },
-    library: {
-      list: async () => ({ skills: received ? [skill] : [] }),
-      snapshot: async () => received,
-      restore: async (content, agents) => {
-        assert.deepEqual(agents, ['codex']);
-        received = content;
-        return { count: 1, skipped: ['codex'] };
-      },
-    } });
-  await second.begin(oauthClient);
+  const other = createLibrary(path.join(profileTwo, 'library'));
+  const second = createGitHubBackup({ directory: profileTwo, clientId: oauthClient, request, safeStorage, installedAgents,
+    onRestore: () => { restored++; }, library: other });
+  await second.begin();
   const recovered = await completed(second);
-  assert.deepEqual(received, bytes);
+  assert.equal(recovered.notice.kind, 'success');
+  assert.equal(await fs.readFile(path.join(other.directory, 'notes'), 'utf8'), 'Second');
   assert.equal(restored, 1);
-  assert.deepEqual(recovered.pendingAgents, ['codex']);
-  assert.equal(puts, 2);
-  rawDownload = false;
-  file.sha = 'f'.repeat(40);
-  file.content = firstBytes.toString('base64');
-  assert.equal((await first.backup()).notice.kind, 'error');
-  assert.equal(puts, 2);
+  assert.equal(pushes, 2);
 });

@@ -1,0 +1,58 @@
+[
+  [
+    "^Upstream lookup failed \\(HTTP (\\d+)\\)\\.$",
+    "上游查询失败（HTTP $1）。"
+  ],
+  [
+    "^A file already exists at (.+)\\. Move it before applying this preset\\.$",
+    "路径已有其他文件，无法应用预设：$1"
+  ],
+  [
+    "^The library is missing files for (.+)\\.$",
+    "技能库里缺少 $1 的文件。"
+  ],
+  [
+    "^The link at (.+) has been replaced\\.$",
+    "链接已被替换：$1"
+  ],
+  [
+    "^This library path cannot be restored on all platforms: (.+)$",
+    "技能库文件名不适合跨平台恢复：$1"
+  ],
+  [
+    "^A file link in the library cannot be backed up: (.+)$",
+    "技能库包含无法备份的文件链接：$1"
+  ],
+  [
+    "^GitHub update check failed \\(HTTP (\\d+)\\)\\.$",
+    "GitHub 更新检查失败（HTTP $1）。"
+  ],
+  [
+    "^GitHub request failed \\(HTTP (\\d+)\\)\\.$",
+    "GitHub 请求失败（HTTP $1）。"
+  ],
+  [
+    "^GitHub authorization failed \\(HTTP (\\d+)\\)\\.$",
+    "无法完成 GitHub 授权（HTTP $1）。"
+  ],
+  [
+    "^The GitHub repository (.+) must be private\\.$",
+    "配置的 GitHub 仓库 $1 需要是私有仓库。"
+  ],
+  [
+    "^Both devices changed this file: (.+)$",
+    "两端都修改了 $1，已保留各自版本。请手动合并后重试。"
+  ],
+  [
+    "^Conflicting library paths: (.+)$",
+    "技能库路径冲突，已停止同步。请检查 $1。"
+  ],
+  [
+    "^Cannot move the skill into its own folder: (.+)$",
+    "无法迁移 $1，请检查技能目录下是否有同名文件。"
+  ],
+  [
+    "^File changed during sync: (.+)$",
+    "同步时 $1 被修改，请重试。"
+  ]
+]

@@ -1,25 +1,23 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { createVersions } = require('./versions.cjs');
+const { createTransfers } = require('./transfers.cjs');
 const { randomUUID } = require('node:crypto');
 const { copyLocalSkill, downloadSkill, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, skillPresentation, sourceKey } = require('./skill-package.cjs');
 const { localSkillRoot, localSkillTrashTarget, machineContext, scanSkills } = require('./inventory.cjs');
+const { createDeployments, verifyUsage, updateMembers, setPreset, getStat, physicalRoot, includesPath, fingerprint } = require('./deployment.cjs');
 const { allowsFlatSkills, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
-const { encodeSnapshot, decodeSnapshot } = require('./snapshot.cjs');
-const { readJson, writeJson } = require('./integrations.cjs');
-const { createUpstreamLookup, readSkillFiles, compareSkillFiles } = require('./skill-updates.cjs');
+const { namedPath, legacyPath, migrateLayout } = require('./library-layout.cjs');
+const { readJson, writeJson } = require('./json-store.cjs');
+const { createUpstreamLookup, readSkillFiles } = require('./skill-updates.cjs');
 
 const presetTags = [
-  ['development', '开发'], ['review', '代码审查'], ['design', '设计'],
-  ['writing', '文档写作'], ['research', '研究与数据'], ['automation', '自动化'],
+  ['development', 'Development'], ['review', 'Code review'], ['design', 'Design'],
+  ['writing', 'Writing'], ['research', 'Research and data'], ['automation', 'Automation'],
 ];
 
 function sameName(a, b) {
   return a.normalize('NFKC').toLowerCase() === b.normalize('NFKC').toLowerCase();
-}
-
-function includesPath(root, file) {
-  const relative = path.relative(root, file);
-  return !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..';
 }
 
 function keepPrimaryLabels(state) {
@@ -30,40 +28,24 @@ function keepPrimaryLabels(state) {
   return state;
 }
 
-async function getStat(file) {
-  try { return await fs.lstat(file); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-}
-
-async function physicalRoot(file) {
-  try { return await fs.realpath(file); } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    const parent = path.dirname(file);
-    return parent === file ? file : path.join(await physicalRoot(parent), path.basename(file));
-  }
-}
-
 /**
  * @param {string} root
  * @param {{
  *   context?: ReturnType<typeof machineContext>,
+ *   request?: typeof fetch,
  *   fetchSkill?: typeof downloadSkill,
  *   makeLookup?: typeof createUpstreamLookup,
  *   trashItem?: (file: string) => Promise<void>
  * }} [options]
  */
-function createLibrary(root, { context = machineContext(), fetchSkill = downloadSkill, makeLookup = createUpstreamLookup, trashItem } = {}) {
+function createLibrary(root, { context = machineContext(), request, fetchSkill = downloadSkill, makeLookup = createUpstreamLookup, trashItem } = {}) {
   const index = path.join(root, 'library.json');
   const canonicalRoot = path.join(root, 'skills');
-  const journal = path.join(root, '.pending-skill-update.json');
   const removalJournal = path.join(root, '.pending-skill-removal.json');
   const adoptionJournal = path.join(root, '.pending-skill-adoption.json');
-  const previewRoot = path.join(root, '.skill-update-preview');
   const linkType = context.platform === 'win32' ? 'junction' : 'dir';
   let queue = Promise.resolve();
-  let checking;
-  let offers = new Map();
-  let preview = null;
+  let layoutReady = false;
 
   /**
    * @template T
@@ -84,34 +66,19 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
       if (error.code !== 'ENOENT') throw error;
       state = { tags: presetTags.map(([id, name]) => ({ id, name })), skills: [], presets: {}, links: {} };
     }
-    await recoverUpdate(state);
+    await versions.recover(state);
     await recoverRemoval(state);
     await recoverAdoption(state);
+    await transfers.recover(state);
+    if (!layoutReady) {
+      await migrateLayout({ root, directory: canonicalRoot, state, getStat, ownsLink, changeLink });
+      layoutReady = true;
+    }
     return state;
   }
 
-  const skillPath = (skill) => path.join(canonicalRoot, skill.id, skill.name);
-  const originKey = (skill) => JSON.stringify(skill.origin || null);
-
-  function historyPath(skill, token) {
-    return path.join(root, 'previous', skill.id, token);
-  }
-
-  async function recoverUpdate(state) {
-    const pending = await readJson(journal);
-    if (!pending) return;
-    const skill = state.skills.find(({ id }) => id === pending.id);
-    if (!skill || !/^[a-f0-9-]{36}$/.test(pending.token)) throw new Error('无法恢复中断的技能更新。');
-    const history = historyPath(skill, pending.token);
-    const previous = path.join(history, skill.name);
-    if (originKey(skill) !== pending.origin && await getStat(previous)) {
-      const target = skillPath(skill);
-      if (await getStat(target)) await fs.rename(target, path.join(history, '.interrupted'));
-      await fs.rename(previous, target);
-    }
-    await fs.rm(journal, { force: true });
-  }
-
+  const skillPath = (skill) => namedPath(canonicalRoot, skill);
+  const pendingPath = (entry, skill) => entry.named ? skillPath(skill) : legacyPath(canonicalRoot, skill);
   async function save(state) {
     await fs.mkdir(root, { recursive: true });
     const temporary = path.join(root, `.library-${randomUUID()}.json`);
@@ -128,26 +95,29 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     const skills = state.skills.map(({ iconUrl, ...skill }) => ({
       ...skill, ...skillPresentation(skill.key, skill.upstreamUrl, iconUrl),
     }));
-    return { tags: state.tags, skills, presets: state.presets,
-      deployed: Object.fromEntries(Object.entries(state.links).map(([id, entries]) => [id, Object.keys(entries)])) };
+    const deployed = Object.fromEntries(Object.entries(state.links).map(([agent, entries]) => {
+      const destination = deploymentRoot(agent, context);
+      return [agent, Object.keys(entries).filter((id) => destination && !path.relative(destination, path.dirname(entries[id])))];
+    }));
+    return { tags: state.tags, skills, presets: state.presets, deployed };
   }
 
   function requireTag(state, id) {
     if (!state.tags.some((tag) => tag.id === id)) {
-      throw new Error('请选择一个有效标签。');
+      throw new Error('Choose one valid preset.');
     }
   }
 
   function requireSkill(state, id) {
     const skill = state.skills.find((entry) => entry.id === id);
-    if (!skill) throw new Error('找不到该 Skill。');
+    if (!skill) throw new Error('This skill could not be found.');
     return skill;
   }
 
   function validateTagName(state, value, omit) {
     const name = typeof value === 'string' ? value.trim() : '';
-    if (!name || name.length > 32) throw new Error('请输入 1 到 32 个字符的标签名。');
-    if (state.tags.some((tag) => tag.id !== omit && sameName(tag.name, name))) throw new Error('已有同名标签。');
+    if (!name || name.length > 32) throw new Error('Enter a preset name between 1 and 32 characters.');
+    if (state.tags.some((tag) => tag.id !== omit && sameName(tag.name, name))) throw new Error('A preset with this name already exists.');
     return name;
   }
 
@@ -162,37 +132,33 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     return !!resolved && comparePath(resolved) === comparePath(expected);
   }
 
-  async function trashRemovedSkill(skill) {
-    const target = skillPath(skill);
+  async function trashRemovedSkill(skill, target = skillPath(skill)) {
     if (await getStat(target)) {
       try {
         await trashItem(target);
       } catch { /* Check the path in case the system moved the file before reporting an error. */ }
-      if (await getStat(target)) throw new Error('无法将该技能移到系统废纸篓。');
+      if (await getStat(target)) throw new Error('Couldn’t move this skill to the system trash.');
     }
-    await fs.rmdir(path.dirname(target)).catch((error) => {
-      if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) console.warn('清理空技能目录失败', error);
-    });
   }
 
   async function recoverRemoval(state) {
     const pending = await readJson(removalJournal);
     if (!pending) return;
     if (!/^[a-f\d-]{36}$/i.test(pending.id) || !/^[a-z\d]+(?:-[a-z\d]+)*$/.test(pending.name)
-      || !Array.isArray(pending.agents)) throw new Error('无法恢复中断的技能删除。');
+      || !Array.isArray(pending.agents)) throw new Error('Couldn’t recover the interrupted skill removal.');
     const skill = state.skills.find(({ id }) => id === pending.id);
     if (skill) {
       for (const agent of pending.agents) {
         const file = state.links[agent]?.[skill.id];
         if (file && !(await getStat(file))) {
           await fs.mkdir(path.dirname(file), { recursive: true });
-          await fs.symlink(skillPath(skill), file, linkType).catch((error) => {
+          await fs.symlink(pendingPath(pending, skill), file, linkType).catch((error) => {
             if (error.code !== 'EEXIST') throw error;
           });
         }
       }
     } else {
-      await trashRemovedSkill(pending);
+      await trashRemovedSkill(pending, pendingPath(pending, pending));
     }
     await fs.rm(removalJournal, { force: true });
   }
@@ -204,7 +170,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     } else {
       const stat = await getStat(file);
       if (!stat) return false;
-      if (!(await ownsLink(file, target, stat))) throw new Error(`链接已被替换：${file}`);
+      if (!(await ownsLink(file, target, stat))) throw new Error(`The link at ${file} has been replaced.`);
       await fs.unlink(file);
     }
     return true;
@@ -215,7 +181,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     if (!pending) return;
     const { id, name, token, original, operations, isLink, isNew } = pending;
     if (!/^[a-f\d-]{36}$/i.test(id) || !/^[a-f\d-]{36}$/i.test(token) || !/^[a-z\d]+(?:-[a-z\d]+)*$/.test(name)
-        || !path.isAbsolute(original) || !Array.isArray(operations)) throw new Error('无法恢复中断的技能接管。');
+        || !path.isAbsolute(original) || !Array.isArray(operations)) throw new Error('Couldn’t recover an interrupted skill transfer.');
     const displaced = adoptionBackup(original, token);
     const installed = state.skills.find((skill) => skill.id === id && !skill.localSource);
     if (installed || pending.committed) {
@@ -226,7 +192,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
           else await trashItem(displaced);
         } catch (error) {
           if (await getStat(displaced)) {
-            console.warn('无法清理接管后保留的原文件', error);
+            console.warn('Could not clean up the original skill after adoption', error);
             return;
           }
         }
@@ -241,10 +207,10 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
         }
       }
       if (await getStat(displaced)) {
-        if (await getStat(original)) throw new Error('无法恢复中断的技能接管。');
+        if (await getStat(original)) throw new Error('Couldn’t recover an interrupted skill transfer.');
         await fs.rename(displaced, original);
       }
-      if (isNew) await fs.rm(path.dirname(skillPath({ id, name })), { recursive: true, force: true });
+      if (isNew) await fs.rm(pendingPath(pending, { id, name }), { recursive: true, force: true });
     }
     await fs.rmdir(path.dirname(displaced)).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
@@ -254,6 +220,10 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
 
   function adoptionBackup(original, token) {
     return path.join(path.dirname(original), `.skills-father-${token}`, path.basename(original));
+  }
+
+  async function hasManifest(target) {
+    return (await getStat(target))?.isDirectory() && (await getStat(path.join(target, 'SKILL.md')))?.isFile();
   }
 
   async function appliedSkills(agentId) {
@@ -268,9 +238,10 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
       const target = skillPath(skill);
       let file;
       let original;
-      if (link && await ownsLink(link, target, await getStat(link)).catch(() => false)) {
+      if (link && destination && !path.relative(destination, path.dirname(link))
+          && await ownsLink(link, target, await getStat(link)).catch(() => false)) {
         const deployed = path.join(link, 'SKILL.md');
-        if ((await fs.stat(deployed).catch(() => null))?.isFile()) file = deployed;
+        if (await hasManifest(target)) file = deployed;
       }
       if (!file && skill.localSource && destination) {
         const candidate = path.join(destination, skill.name);
@@ -288,52 +259,20 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     return verified.filter(Boolean);
   }
 
-  async function sync(before, next, agents = new Set(Object.keys({ ...before.links, ...next.presets })), adoption) {
-    const operations = [];
-    next.links = { ...before.links };
-    for (const agent of agents) {
-      const destination = deploymentRoot(agent, context);
-      if (!destination) throw new Error('暂不支持向此 Agent 部署预设。');
-      const previous = before.links[agent] || {};
-      const desired = new Set(Object.values(next.presets[agent] || {}).flat());
-      if (desired.size) {
-        const [actual, ...shared] = await Promise.all([destination, ...sharedSkillRoots(context)].map((root) => physicalRoot(path.resolve(root))));
-        if (shared.some((root) => {
-          const relative = path.relative(root, actual);
-          return !relative || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-        })) throw new Error('此 Agent 的技能目录指向共享目录，无法独立应用预设。');
-      }
-      const updated = {};
-      for (const skill of next.skills) {
-        const target = path.join(canonicalRoot, skill.id, skill.name);
-        const prior = previous[skill.id];
-        const file = prior || path.join(destination, skill.name);
-        if (!prior && !desired.has(skill.id)) continue;
-        let stat = await getStat(file);
-        if (adoption && stat) {
-          const physical = path.join(await physicalRoot(path.dirname(file)), path.basename(file));
-          if (!path.relative(adoption.original, physical)) stat = null;
-        }
-        if (!prior && desired.has(skill.id) && skill.localSource && await originalPlacement(agent, file, stat, skill.localSource)) continue;
-        if (stat && (!prior || !(await ownsLink(file, target, stat)))) {
-          if (desired.has(skill.id)) throw new Error(`路径已有其他文件，无法应用预设：${file}`);
-          continue;
-        }
-        if (desired.has(skill.id)) {
-          if (!(await fs.stat(target).catch(() => null))?.isDirectory()) throw new Error(`技能库里缺少 ${skill.name} 的文件。`);
-          if (!stat) operations.push({ file, target, create: true });
-          updated[skill.id] = file;
-        } else if (stat) {
-          operations.push({ file, target, create: false });
-        }
-      }
-      next.links[agent] = updated;
-    }
+  const deployments = createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasManifest, originalPlacement });
 
+  async function sync(before, next, agents, adoption) {
+    const replacing = new Set(adoption ? [adoption.original] : []);
+    const plan = await deployments.plan(before, next, agents, { replacing });
+    return commitLinks(before, next, plan, adoption);
+  }
+
+  async function commitLinks(before, next, { operations, conflict }, adoption) {
+    if (conflict) throw new Error(conflict);
     const displaced = adoption && adoptionBackup(adoption.original, adoption.token);
     if (adoption) {
-      if (await getStat(adoptionJournal)) throw new Error('上一次技能接管的原文件尚未移到废纸篓。');
-      await writeJson(adoptionJournal, { ...adoption, operations });
+      if (await getStat(adoptionJournal)) throw new Error('The previous transfer still has original files waiting to be moved to the trash.');
+      await writeJson(adoptionJournal, { ...adoption, named: true, operations });
     }
     const applied = [];
     try {
@@ -351,12 +290,12 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
         await recoverAdoption(before);
       } else {
         for (const operation of applied.reverse()) {
-          await changeLink({ ...operation, create: !operation.create }).catch((rollback) => console.error('回退预设链接失败', rollback));
+          await changeLink({ ...operation, create: !operation.create }).catch((rollback) => console.error('Could not roll back preset links', rollback));
         }
       }
       throw error;
     }
-    if (adoption) await recoverAdoption(next).catch((error) => console.warn('清理接管记录失败', error));
+    if (adoption) await recoverAdoption(next).catch((error) => console.warn('Could not clear the adoption journal', error));
   }
 
   async function originalPlacement(agent, destination, stat, source) {
@@ -372,23 +311,23 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
 
   async function loadLocal(source, directory) {
     const original = await localSkillLocation(source.file, source.allowFlat).catch(() => null);
-    if (!original) throw new Error('找不到本机技能的原始文件。');
-    if (includesPath(await physicalRoot(root), original.root)) throw new Error('原始路径已指向技能库里的副本。');
+    if (!original) throw new Error('Couldn’t find the original skill files.');
+    if (includesPath(await physicalRoot(root), original.root)) throw new Error('The original path now points to the library copy.');
     return copyLocalSkill(source.file, source.allowFlat, directory);
   }
 
   async function verifyOriginal(expected, file) {
     const stat = await getStat(file);
     if (!stat || stat.dev !== expected.dev || stat.ino !== expected.ino || stat.isSymbolicLink() !== expected.isLink) {
-      throw new Error('技能文件已变化，请重新打开详情。');
+      throw new Error('The skill files changed. Reopen the details and try again.');
     }
   }
 
   async function adoptionSource(agent, file, selected, installedAgents) {
     const destination = deploymentRoot(agent, context);
-    if (!destination) throw new Error('暂不支持向此 Agent 部署预设。');
+    if (!destination) throw new Error('This agent doesn’t support presets yet.');
     const current = await localSkillTrashTarget(agent, file, root, context).catch(() => null);
-    if (!current || !selected || current.target !== selected.target) throw new Error('技能文件已变化，请重新打开详情。');
+    if (!current || !selected || current.target !== selected.target) throw new Error('The skill files changed. Reopen the details and try again.');
     const parent = await physicalRoot(path.dirname(current.target));
     const original = path.join(parent, path.basename(current.target));
     await verifyOriginal(selected, original);
@@ -398,13 +337,13 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     const targetRoot = await physicalRoot(path.resolve(destination));
     if (shared.some((dir) => includesPath(dir, original) || includesPath(original, dir)
         || includesPath(dir, targetRoot) || includesPath(targetRoot, dir))) {
-      throw new Error('此 Skill 位于多个 Agent 共用的目录，无法单独接管。');
+      throw new Error('This skill is in a folder shared by multiple agents and can’t be managed for one agent.');
     }
-    if (!current.isLink && !trashItem) throw new Error('无法将该技能移到系统废纸篓。');
+    if (!current.isLink && !trashItem) throw new Error('Couldn’t move this skill to the system trash.');
     const source = await localSkillLocation(file, allowsFlatSkills(agent));
     const manifest = path.join(source.root, source.entry);
     if (source.bundle && !path.relative(original, manifest)) {
-      throw new Error('此 Skill 没有独立的目录，无法接管。');
+      throw new Error('This skill needs its own folder before it can be managed.');
     }
     const { skills } = await scanSkills(agent, context);
     const otherInstallations = await Promise.all(skills.map(async (skill) => {
@@ -414,7 +353,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
       const parent = await physicalRoot(path.dirname(folder));
       return !!path.relative(original, path.join(parent, path.basename(folder)));
     }));
-    if (otherInstallations.some(Boolean)) throw new Error('此 Agent 通过多个路径加载同一份 Skill，无法单独接管。');
+    if (otherInstallations.some(Boolean)) throw new Error('This agent loads the same skill from multiple paths and can’t manage just one.');
     return { agent, original, dev: current.dev, ino: current.ino, isLink: current.isLink, token: randomUUID() };
   }
 
@@ -425,21 +364,23 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     await fs.mkdir(canonicalRoot, { recursive: true });
     const stage = await fs.mkdtemp(path.join(root, '.install-'));
     const id = randomUUID();
-    const destination = path.join(canonicalRoot, id);
+    let destination;
     let moved = false;
     try {
       const unpacked = path.join(stage, '_package');
       await fs.mkdir(unpacked);
       const metadata = await load(unpacked);
-      if (before.skills.some((skill) => sameName(skill.name, metadata.name))) throw new Error('库里已有同名 Skill，请选择其他来源。');
+      if (before.skills.some((skill) => sameName(skill.name, metadata.name))) throw new Error('A skill with this name is already in the library. Choose another source.');
       if (metadata.origin) metadata.origin.digest = (await readSkillFiles(unpacked)).digest;
-      await fs.rename(unpacked, path.join(stage, metadata.name));
-      await fs.rename(stage, destination);
+      destination = skillPath(metadata);
+      if (await getStat(destination)) throw new Error('A file already exists at the skill destination.');
+      await fs.rename(unpacked, destination);
       moved = true;
       const next = structuredClone(before);
       const skill = { id, ...source, ...metadata, tags: [tag] };
       next.skills.push(skill);
       await syncMembership(before, next, skill, adoption && { ...adoption, id, name: skill.name, isNew: true });
+      versions.rememberDownload(skill);
       return publicState(next);
     } catch (error) {
       const pending = adoption && await readJson(adoptionJournal);
@@ -451,125 +392,119 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
   }
 
   async function syncMembership(before, next, skill, adoption) {
-    const agents = new Set();
-    if (adoption) agents.add(adoption.agent);
+    const affected = updateMembers(before, next, [skill], new Set(adoption ? [adoption.agent] : []));
+    await sync(before, next, affected, adoption);
+  }
+
+  async function changePlan(change, detected) {
+    const before = await read();
+    const next = structuredClone(before);
+    const affected = new Set();
+    const focus = new Set();
+    if (change?.kind === 'move' && Array.isArray(change.ids) && change.ids.length) {
+      requireTag(before, change.tag);
+      const changed = [];
+      for (const id of new Set(change.ids)) {
+        const skill = requireSkill(next, id);
+        focus.add(id);
+        if (skill.tags[0] === change.tag) continue;
+        skill.tags = [change.tag];
+        changed.push(skill);
+      }
+      updateMembers(before, next, changed, affected);
+    } else if (change?.kind === 'preset') {
+      const { agent, tag, enabled } = change;
+      if (!deploymentRoot(agent, context) || typeof enabled !== 'boolean') throw new Error('This agent doesn’t support presets yet.');
+      if (!before.tags.some((entry) => entry.id === tag)) throw new Error('This preset could not be found.');
+      setPreset(next, agent, tag, enabled);
+      affected.add(agent);
+      for (const id of (next.presets[agent]?.[tag] || before.presets[agent]?.[tag] || [])) focus.add(id);
+    } else throw new Error('Select at least one skill.');
+    const plan = await deployments.plan(before, next, affected, { focus, detected });
+    return { before, next, plan };
+  }
+
+  async function commitChange(change, detected, stamp) {
+    const { before, next, plan } = await changePlan(change, detected);
+    if (stamp !== undefined && stamp !== plan.impact.stamp) throw new Error('The deployment changed. Review the impact again.');
+    await commitLinks(before, next, plan);
+    return publicState(next);
+  }
+
+  async function applySyncedState(before, portable, syncedCatalog, installedAgents) {
+    const next = keepPrimaryLabels({ ...portable, syncedCatalog, links: {} });
+    for (const skill of next.skills) {
+      const local = before.skills.find(({ id }) => id === skill.id);
+      if (local?.localSource) skill.localSource = local.localSource;
+      if (local?.sourceHint && skill.key === local.key) skill.sourceHint = local.sourceHint;
+    }
+    // Existing deployments are one transaction, including remote removals.
+    // A collision on a new machine leaves that agent pending without taking ownership.
+    if (before.syncedCatalog !== syncedCatalog) {
+      await sync(before, next, new Set(Object.keys(before.links)));
+    } else next.links = before.links;
+    const skipped = [];
+    let current = next;
+    let deploymentChanged = false;
     for (const [agent, groups] of Object.entries(next.presets)) {
-      for (const [tag, members] of Object.entries(groups)) {
-        const included = members.includes(skill.id);
-        const wanted = tag === skill.tags[0];
-        if (included === wanted) continue;
-        groups[tag] = wanted ? [...members, skill.id] : members.filter((id) => id !== skill.id);
-        // A preset restored on an unavailable agent remains pending.
-        if (Object.hasOwn(before.links, agent)) agents.add(agent);
-      }
-    }
-    await sync(before, next, agents, adoption);
-  }
-
-  async function loadCandidate(offer, directory) {
-    const metadata = offer.localSource ? await loadLocal(offer.localSource, directory) : await fetchSkill(offer.source, directory);
-    if (metadata.name !== offer.name) throw new Error(offer.localSource
-      ? '原始技能名称已变化，无法同步现有技能。'
-      : '上游技能名称已变化，无法更新现有安装。');
-    const contents = await readSkillFiles(directory);
-    return { metadata, contents, origin: { ...offer.origin, digest: contents.digest } };
-  }
-
-  async function checkUpdates() {
-    const skills = (await serialize(read)).skills.filter(({ key }) => !key.startsWith('local:'));
-    const lookup = makeLookup();
-    const results = new Map();
-    const baselines = [];
-    const skillHubSources = new Map();
-    for (let offset = 0; offset < skills.length; offset += 3) {
-      await Promise.all(skills.slice(offset, offset + 3).map(async (skill) => {
+      // An enabled preset with zero members still needs a local deployment
+      // record so that the very next install joins the agent immediately.
+      if (Object.hasOwn(before.links, agent) || !Object.keys(groups).length) continue;
+      if (installedAgents.includes(agent)) {
+        const deployed = structuredClone(current);
         try {
-          const offer = { ...await lookup(skill), id: skill.id, name: skill.name, base: originKey(skill) };
-          if (offer.source?.provider === 'skillhub') skillHubSources.set(skill.id, offer.source);
-          if (offer.status === 'compare') {
-            // Only old installs without a verifiable revision need to download for a comparison.
-            const previous = offers.get(skill.id);
-            if (previous?.status === 'available' && previous.base === offer.base
-              && JSON.stringify(previous.origin) === JSON.stringify(offer.origin)) {
-              offer.status = 'available';
-            } else {
-              const temp = await fs.mkdtemp(path.join(root, '.compare-'));
-              try {
-                const candidate = await loadCandidate(offer, temp);
-                const current = await readSkillFiles(skillPath(skill));
-                if (candidate.contents.digest === current.digest) {
-                  baselines.push({ ...offer, origin: candidate.origin });
-                  offer.status = 'current';
-                  offer.current = offer.latest;
-                } else offer.status = 'available';
-              } finally {
-                await fs.rm(temp, { recursive: true, force: true });
-              }
-            }
-          }
-          results.set(skill.id, offer);
-        } catch (error) {
-          results.set(skill.id, { id: skill.id, status: 'unavailable', error: error.message });
-        }
-      }));
-    }
-    await serialize(async () => {
-      const state = await read();
-      let changed = false;
-      for (const baseline of baselines) {
-        const skill = state.skills.find(({ id }) => id === baseline.id);
-        if (!skill || originKey(skill) !== baseline.base) continue;
-        const current = await readSkillFiles(skillPath(skill)).catch(() => null);
-        if (!current || current.digest !== baseline.origin.digest) {
-          results.delete(skill.id);
+          await sync(current, deployed, new Set([agent]));
+          current = deployed;
+          deploymentChanged = true;
           continue;
-        }
-        skill.origin = baseline.origin;
-        changed = true;
+        } catch { /* Retry on the next sync after the local collision is resolved. */ }
       }
-      const installedIds = new Set(state.skills.map(({ id }) => id));
-      for (const id of results.keys()) if (!installedIds.has(id)) results.delete(id);
-      for (const skill of state.skills) {
-        const source = skillHubSources.get(skill.id);
-        const iconUrl = normalizeSkillHubIcon(source?.iconUrl);
-        const upstreamUrl = normalizeUpstreamUrl(source?.upstreamUrl);
-        if (source && sourceKey(source) === skill.key && (
-          (iconUrl && skill.iconUrl !== iconUrl) || (upstreamUrl && skill.upstreamUrl !== upstreamUrl)
-        )) {
-          if (iconUrl) skill.iconUrl = iconUrl;
-          if (upstreamUrl) skill.upstreamUrl = upstreamUrl;
-          changed = true;
-        }
-        const result = results.get(skill.id);
-        if (result?.status === 'available' && result.base !== originKey(skill)) {
-          results.delete(skill.id);
-        } else if (result && source) {
-          result.presentation = skillPresentation(skill.key, skill.upstreamUrl, skill.iconUrl);
-        }
-      }
-      if (changed) await save(state);
-      offers = results;
-    });
-    return skills.flatMap(({ id }) => {
-      const result = results.get(id);
-      if (!result) return [];
-      const { status, current, latest, error, presentation } = result;
-      return [{ id, status, current, latest, error, presentation }];
-    });
+      if (Object.values(groups).some((members) => members.length)) skipped.push(agent);
+    }
+    return { count: next.skills.length, skipped, deploymentChanged };
   }
 
-  async function discardPreview() {
-    preview = null;
-    await fs.rm(previewRoot, { recursive: true, force: true });
+  // Native confirmation does not hold the mutation queue. Recheck the
+  // selected skill, its files and its readers immediately before removal.
+  async function removalImpact(state, id, detected) {
+    const skill = requireSkill(state, id);
+    const rows = await deployments.usage(state, detected, id);
+    const affected = new Set([...skill.tags, ...rows.flatMap((row) => row.presets)]);
+    const tags = state.tags.filter((tag) => affected.has(tag.id));
+    const target = skillPath(skill);
+    const stat = await getStat(target);
+    const digest = stat?.isDirectory() ? await readSkillFiles(target).then(({ digest }) => digest).catch((error) => {
+      if (error.code !== 'UNSUPPORTED_SKILL_CONTENT') throw error;
+      return null;
+    }) : null;
+    const stamp = fingerprint([skill, tags, rows, stat?.dev, stat?.ino, stat?.mtimeMs, digest]);
+    return { skill, rows, tags, stamp };
   }
+
+  const transfers = createTransfers({ root, context, request, trashItem, skillPath, read, save, publicState,
+    serialize, deployments, changeLink, ownsLink, requireTag, requireSkill });
+  const versions = createVersions({ root, context, read, save, serialize, publicState, skillPath, pendingPath, requireSkill,
+    makeLookup, fetchSkill, loadLocal, sessions: transfers.sessions });
 
   return {
+    ...transfers.api,
+    ...versions.api,
+    directory: canonicalRoot,
+    syncDirectory: (run) => serialize(async () => {
+      const state = await read();
+      return run(state, !!(await getStat(index)), (next, oid, agents) => applySyncedState(state, next, oid, agents),
+        versions.withSyncHistory);
+    }),
     list: () => serialize(async () => publicState(await read())),
     appliedSkills: (agentId) => serialize(() => appliedSkills(agentId)),
     skillLocation: (id) => serialize(async () => skillPath(requireSkill(await read(), id))),
     readSkill: (id) => serialize(async () => readLocalSkill(skillPath(requireSkill(await read(), id)))),
-    removeSkill: (id) => serialize(async () => {
+    previewRemoval: (id, detected) => serialize(async () => removalImpact(await read(), id, detected)),
+    removeSkill: (id, detected = [], stamp) => serialize(async () => {
       const before = await read();
+      if (stamp !== undefined && stamp !== (await removalImpact(before, id, detected)).stamp) {
+        throw new Error('The deployment changed. Review the impact again.');
+      }
       const skill = requireSkill(before, id);
       const target = skillPath(skill);
       const next = structuredClone(before);
@@ -585,7 +520,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
         if (await ownsLink(file, target, await getStat(file))) agents.push(agent);
         delete entries[id];
       }
-      await writeJson(removalJournal, { id, name: skill.name, agents });
+      await writeJson(removalJournal, { id, named: true, name: skill.name, agents });
       let saved = false;
       try {
         for (const agent of agents) {
@@ -600,136 +535,9 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
         await recoverRemoval(before);
         throw error;
       }
-      await fs.rm(removalJournal, { force: true }).catch((error) => console.warn('清理技能删除记录失败', error));
-      offers.delete(id);
-      if (preview?.id === id) await discardPreview().catch((error) => console.warn('清理技能更新预览失败', error));
+      await fs.rm(removalJournal, { force: true }).catch((error) => console.warn('Could not clear the removal journal', error));
+      await versions.forget(id);
       return publicState(next);
-    }),
-    checkUpdates: () => {
-      if (!checking) checking = checkUpdates().finally(() => { checking = null; });
-      return checking;
-    },
-    previewUpdate: (id) => serialize(async () => {
-      const state = await read();
-      const skill = state.skills.find((entry) => entry.id === id);
-      const offer = skill?.localSource
-        ? { localSource: skill.localSource, name: skill.name, base: originKey(skill), status: 'available' }
-        : offers.get(id);
-      if (!skill || offer?.status !== 'available' || offer.base !== originKey(skill)) {
-        throw new Error('请重新检查技能更新。');
-      }
-      await discardPreview();
-      await fs.mkdir(previewRoot);
-      try {
-        const candidate = await loadCandidate(offer, previewRoot);
-        const current = await readSkillFiles(skillPath(skill));
-        const changes = compareSkillFiles(current.files, candidate.contents.files);
-        if (!changes.length) {
-          skill.origin = candidate.origin;
-          await save(state);
-          offers.delete(id);
-          await discardPreview();
-          return { status: /** @type {const} */ ('current'), latest: offer.latest };
-        }
-        const token = randomUUID();
-        preview = { id, token, base: offer.base, oldDigest: current.digest, origin: candidate.origin, description: candidate.metadata.description };
-        return { status: /** @type {const} */ ('available'), token, current: offer.current, latest: offer.latest, changes,
-          localChanges: !!skill.origin?.digest && skill.origin.digest !== current.digest };
-      } catch (error) {
-        await discardPreview();
-        throw error;
-      }
-    }),
-    discardUpdate: (token) => serialize(async () => {
-      if (preview?.token === token) await discardPreview();
-    }),
-    applyUpdate: (id, token) => serialize(async () => {
-      const state = await read();
-      const skill = state.skills.find((entry) => entry.id === id);
-      const plan = preview;
-      if (!skill || !plan || plan.id !== id || plan.token !== token || plan.base !== originKey(skill)) {
-        throw new Error('请重新查看技能更新。');
-      }
-      const target = skillPath(skill);
-      if ((await readSkillFiles(target)).digest !== plan.oldDigest) throw new Error('本机技能已变化，请重新查看更新。');
-      if ((await readSkillFiles(previewRoot)).digest !== plan.origin.digest) throw new Error('下载的更新已变化，请重新查看更新。');
-      const history = historyPath(skill, token);
-      await fs.mkdir(history, { recursive: true });
-      const next = { ...skill, origin: plan.origin, description: plan.description };
-      await writeJson(journal, { id, token, origin: originKey(next) });
-      try {
-        await fs.rename(target, path.join(history, skill.name));
-        await fs.rename(previewRoot, target);
-        Object.assign(skill, next);
-        await save(state);
-      } catch (error) {
-        await read();
-        throw error;
-      } finally {
-        await discardPreview();
-      }
-      await fs.rm(journal, { force: true });
-      offers.delete(id);
-      return publicState(state);
-    }),
-    snapshot: () => serialize(async () => {
-      const { tags, skills, presets } = await read();
-      return encodeSnapshot({ tags, skills, presets }, canonicalRoot);
-    }),
-    restore: (buffer, installedAgents) => serialize(async () => {
-      const before = await read();
-      if (before.skills.length) throw new Error('当前技能库已有 Skills，恢复会覆盖现有内容。请在空技能库恢复。');
-      const { state, files } = await decodeSnapshot(buffer);
-      const next = keepPrimaryLabels({ ...state, links: {} });
-      const localTags = await getStat(index) ? before.tags : [];
-      for (const tag of localTags) {
-        if (!next.tags.some((entry) => sameName(entry.name, tag.name))) {
-          next.tags.push({ ...tag, id: next.tags.some((entry) => entry.id === tag.id) ? randomUUID() : tag.id });
-        }
-      }
-      await fs.mkdir(root, { recursive: true });
-      const staging = await fs.mkdtemp(path.join(root, '.restore-'));
-      let moved = false;
-      try {
-        const names = new Map(next.skills.map((skill) => [skill.id, skill.name]));
-        for (const entry of files) {
-          const file = path.join(staging, entry.skill, names.get(entry.skill), ...entry.path.split('/'));
-          await fs.mkdir(path.dirname(file), { recursive: true });
-          await fs.writeFile(file, entry.content, { flag: 'wx', mode: entry.executable ? 0o755 : 0o644 });
-        }
-        const previous = await getStat(canonicalRoot);
-        if (previous) {
-          if (!previous.isDirectory() || (await fs.readdir(canonicalRoot)).length) throw new Error('技能库目录已有文件，无法安全恢复。');
-          await fs.rmdir(canonicalRoot);
-        }
-        await fs.rename(staging, canonicalRoot);
-        moved = true;
-        await save(next);
-        moved = false;
-        const skipped = [];
-        let current = next;
-        for (const [agent, groups] of Object.entries(next.presets)) {
-          if (!Object.values(groups).some((members) => members.length)) continue;
-          if (!installedAgents.includes(agent)) {
-            skipped.push(agent);
-            continue;
-          }
-          const deployed = structuredClone(current);
-          try {
-            await sync(current, deployed, new Set([agent]));
-            current = deployed;
-          } catch (error) {
-            console.warn(`恢复时未能部署 ${agent} 预设：${error.message}`);
-            skipped.push(agent);
-          }
-        }
-        return { count: next.skills.length, skipped };
-      } catch (error) {
-        if (moved) await fs.rm(canonicalRoot, { recursive: true, force: true });
-        throw error;
-      } finally {
-        await fs.rm(staging, { recursive: true, force: true });
-      }
     }),
     supportsAgent: (id) => Boolean(deploymentRoot(id, context)),
     install: (source, tag) => serialize(async () => {
@@ -760,7 +568,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
         const metadata = await loadLocal(localSource, stage);
         const [original, stored] = await Promise.all([readSkillFiles(stage), readSkillFiles(skillPath(existing))]);
         if (metadata.name !== existing.name || original.digest !== stored.digest) {
-          throw new Error('原安装和技能库里的内容不同，请先保留要接管的版本。');
+          throw new Error('The original installation and the library copy differ. Keep the version you want to manage before trying again.');
         }
         const next = structuredClone(before);
         const skill = requireSkill(next, existing.id);
@@ -778,7 +586,7 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
       if (id === null) state.tags.push({ id: randomUUID(), name });
       else {
         const tag = state.tags.find((entry) => entry.id === id);
-        if (!tag) throw new Error('找不到该标签。');
+        if (!tag) throw new Error('This preset could not be found.');
         tag.name = name;
       }
       await save(state);
@@ -786,9 +594,9 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
     }),
     removeTag: (id) => serialize(async () => {
       const before = await read();
-      if (!before.tags.some((tag) => tag.id === id)) throw new Error('找不到该标签。');
+      if (!before.tags.some((tag) => tag.id === id)) throw new Error('This preset could not be found.');
       if (before.skills.some((skill) => skill.tags[0] === id)) {
-        throw new Error('仍有技能使用这个标签，请先为它们更换标签。');
+        throw new Error('Some skills still use this preset. Move them to another preset first.');
       }
       const next = structuredClone(before);
       next.tags = next.tags.filter((tag) => tag.id !== id);
@@ -796,31 +604,14 @@ function createLibrary(root, { context = machineContext(), fetchSkill = download
       await sync(before, next, new Set(Object.keys(before.links)));
       return publicState(next);
     }),
-    editSkillTag: (id, tag) => serialize(async () => {
-      const before = await read();
-      const next = structuredClone(before);
-      const skill = next.skills.find((entry) => entry.id === id);
-      if (!skill) throw new Error('找不到该 Skill。');
-      requireTag(next, tag);
-      if (skill.tags[0] === tag) return publicState(before);
-      skill.tags = [tag];
-      await syncMembership(before, next, skill);
-      return publicState(next);
-    }),
-    applyPreset: (agent, tag, enabled) => serialize(async () => {
-      const before = await read();
-      if (!deploymentRoot(agent, context) || typeof enabled !== 'boolean') throw new Error('暂不支持向此 Agent 部署预设。');
-      if (!before.tags.some((entry) => entry.id === tag)) throw new Error('找不到该预设。');
-      const next = structuredClone(before);
-      const selected = next.presets[agent] ||= {};
-      if (enabled) {
-        const members = next.skills.filter((skill) => skill.tags[0] === tag).map((skill) => skill.id);
-        if (!members.length) throw new Error('这个预设还没有 Skills。');
-        selected[tag] = members;
-      } else delete selected[tag];
-      await sync(before, next, new Set([agent]));
-      return publicState(next);
-    }),
+    editSkillTag: (id, tag) => serialize(() => commitChange({ kind: 'move', ids: [id], tag }, [])),
+    applyPreset: (agent, tag, enabled) => serialize(() => commitChange({ kind: 'preset', agent, tag, enabled }, [])),
+    previewChange: (change, detected = []) => serialize(async () => (await changePlan(change, detected)).plan.impact),
+    commitChange: (change, detected, stamp) => serialize(() => commitChange(change, detected, stamp)),
+    usage: async (detected, id) => {
+      const rows = await serialize(async () => deployments.usage(await read(), detected.map((agent) => agent.id), id));
+      return id ? verifyUsage(rows, detected, context) : rows;
+    },
   };
 }
 

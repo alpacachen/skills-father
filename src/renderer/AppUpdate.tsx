@@ -23,18 +23,17 @@ export function useAppUpdate() {
 
 export function UpdateDescription({ update }: { update: UpdateStatus }) {
   const { t } = useLanguage();
-  if (update.issue === 'download') return t('下载失败，请重试。');
-  if (update.issue === 'install') return t('安装失败，可从发行页手动下载。');
+  if (update.issue === 'download') return t('Download failed. Try again.');
+  if (update.issue === 'install') return t('Installation failed. Download from the release page.');
   switch (update.status) {
-    case 'available': return t('发现版本 v{version}', { version: update.version });
-    case 'downloading': return t('正在下载… {percent}%', { percent: update.percent });
-    case 'ready': return t('下载完成，可以重启安装。');
-    case 'installing': return t('正在安装更新…');
-    case 'checking': return t('检查中…');
-    case 'current': return t('已是最新稳定版。');
-    case 'no-release': return t('发行仓库目前没有可用的稳定版。');
-    case 'unconfigured': return t('保存发行仓库后可检查更新。');
-    case 'failed': return t('无法检查更新，请重试。');
+    case 'available': return t('Version v{version} is available', { version: update.version });
+    case 'downloading': return t('Downloading… {percent}%', { percent: update.percent });
+    case 'ready': return t('Download complete. Restart to install.');
+    case 'installing': return t('Installing update…');
+    case 'checking': return t('Checking…');
+    case 'current': return t('You’re on the latest stable version.');
+    case 'no-release': return t('There are no stable releases in this repository yet.');
+    case 'failed': return t('Couldn’t check for updates. Try again.');
   }
 }
 
@@ -46,13 +45,13 @@ export function UpdateAction({ update, disabled }: { update: UpdateStatus | null
   const api = window.skillsFather;
   const action = update.status === 'available'
     ? update.action === 'download'
-      ? { label: '下载更新', icon: Download, run: api.downloadUpdate } as const
-      : { label: '查看更新', icon: ArrowUpRight, run: api.openRelease } as const
+      ? { label: 'Download update', icon: Download, run: api.downloadUpdate } as const
+      : { label: 'View update', icon: ArrowUpRight, run: api.openRelease } as const
     : update.status === 'ready'
-      ? { label: '重启并安装', icon: RefreshCw, run: api.installUpdate } as const
-      : { label: '检查更新', icon: RefreshCw, run: api.checkUpdates } as const;
+      ? { label: 'Restart and install', icon: RefreshCw, run: api.installUpdate } as const
+      : { label: 'Check for updates', icon: RefreshCw, run: api.checkUpdates } as const;
   return (
-    <Button size="sm" disabled={disabled || busy || update.status === 'checking' || update.status === 'unconfigured'}
+    <Button size="sm" disabled={disabled || busy || update.status === 'checking'}
       onClick={async () => {
         setBusy(true);
         setError(false);
@@ -61,7 +60,7 @@ export function UpdateAction({ update, disabled }: { update: UpdateStatus | null
         finally { setBusy(false); }
       }}>
       {busy || update.status === 'checking' ? <Spinner /> : <action.icon size={13} aria-hidden="true" />}
-      {t(error ? '重试' : action.label)}
+      {t(error ? 'Retry' : action.label)}
     </Button>
   );
 }
@@ -76,12 +75,12 @@ export function UpdateBanner({ update }: { update: UpdateStatus | null }) {
     <div className="update-banner">
       <Download size={17} aria-hidden="true" />
       <p className="update-banner__text" role="status">
-        <strong>{t('Skills Father v{version} 已发布', { version: update.version })}</strong>
+        <strong>{t('Skills Father v{version} is available', { version: update.version })}</strong>
         {(update.status !== 'available' || update.issue) && <span className="update-banner__sub"><UpdateDescription update={update} /></span>}
       </p>
       <UpdateAction update={update} />
       {(update.status === 'available' || update.status === 'ready') &&
-        <Button size="sm" variant="ghost" onClick={() => setDismissed(key)}>{t('稍后')}</Button>}
+        <Button size="sm" variant="ghost" onClick={() => setDismissed(key)}>{t('Later')}</Button>}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 const path = require('node:path');
+const localizedAgentNames = require('../locales/agent-names.json');
 
 const configHome = ({ home, env }) => env.XDG_CONFIG_HOME || path.join(home, '.config');
 const homeOf = ({ home, env }, key, fallback) => env[key] || path.join(home, fallback);
@@ -56,7 +57,7 @@ const agents = [
   { id: 'grok', name: 'Grok Build', cli: ['grok'], root: (c) => path.join(homeOf(c, 'GROK_HOME', '.grok'), 'skills') },
   { id: 'vibe', name: 'Mistral Vibe', cli: ['vibe'], root: (c) => path.join(homeOf(c, 'VIBE_HOME', '.vibe'), 'skills') },
   { id: 'iflow', name: 'iFlow CLI', cli: ['iflow'], root: '.iflow/skills' },
-  { id: 'lingma', name: '通义灵码', cli: ['lingma'], apps: ['Lingma', '通义灵码'], root: '.lingma/skills' },
+  { id: 'lingma', name: localizedAgentNames.lingma, cli: ['lingma'], apps: ['Lingma', localizedAgentNames.lingma], root: '.lingma/skills' },
   { id: 'gitlab-duo', name: 'GitLab Duo CLI', cli: ['glab-duo', 'duo-cli'],
     root: (c) => path.join(c.platform === 'win32' ? path.join(c.env.APPDATA || path.join(c.home, 'AppData', 'Roaming'), 'GitLab', 'duo')
       : c.env.GLAB_CONFIG_DIR || (c.env.XDG_CONFIG_HOME ? path.join(c.env.XDG_CONFIG_HOME, 'gitlab', 'duo') : path.join(c.home, '.gitlab', 'duo')), 'skills'),

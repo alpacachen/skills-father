@@ -1,0 +1,3 @@
+interface:
+  display_name: "Skills Father"
+  short_description: "Inspect skills and manage presets across local coding agents"

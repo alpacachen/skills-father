@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { channels, notifications, type Requests } from '../shared/ipc';
 import type { DesktopApi, UpdateStatus } from '../shared/types';
 
@@ -7,12 +7,38 @@ function invoke<K extends keyof Requests>(method: K, ...args: Parameters<Request
 }
 
 const api: DesktopApi = {
+  usage: (...args) => invoke('usage', ...args),
+  previewChange: (...args) => invoke('previewChange', ...args),
+  commitChange: (...args) => invoke('commitChange', ...args),
+  organize: (...args) => invoke('organize', ...args),
+  inspectRepository: (...args) => invoke('inspectRepository', ...args),
+  inspectFile: (...args) => invoke('inspectFile', ...args),
+  previewImport: (...args) => invoke('previewImport', ...args),
+  applyImport: (...args) => invoke('applyImport', ...args),
+  closeImport: (...args) => invoke('closeImport', ...args),
+  readImport: (...args) => invoke('readImport', ...args),
+  compareImports: (...args) => invoke('compareImports', ...args),
+  cleanBroken: (...args) => invoke('cleanBroken', ...args),
+  sourceHints: (...args) => invoke('sourceHints', ...args),
+  previewSource: (...args) => invoke('previewSource', ...args),
+  attachSource: (...args) => invoke('attachSource', ...args),
+  versions: (...args) => invoke('versions', ...args),
+  previewRestore: (...args) => invoke('previewRestore', ...args),
+  versionChanges: (...args) => invoke('versionChanges', ...args),
+  applyUpdates: (...args) => invoke('applyUpdates', ...args),
+  setUpdatePolicy: (...args) => invoke('setUpdatePolicy', ...args),
+  repositoryFolders: (...args) => invoke('repositoryFolders', ...args),
+  syncReview: (...args) => invoke('syncReview', ...args),
+  compareSync: (...args) => invoke('compareSync', ...args),
+  approveSync: (...args) => invoke('approveSync', ...args),
+  exportSyncCopy: (...args) => invoke('exportSyncCopy', ...args),
+  openSyncCopies: (...args) => invoke('openSyncCopies', ...args),
+  syncAttention: (...args) => invoke('syncAttention', ...args),
   detect: () => invoke('detect'),
   skills: (id) => invoke('skills', id),
   readAgentSkill: (id, file) => invoke('readAgentSkill', id, file),
   revealAgentSkill: (id, file) => invoke('revealAgentSkill', id, file),
   trashAgentSkill: (id, file, language) => invoke('trashAgentSkill', id, file, language),
-  importAgentSkill: (id, file, tag) => invoke('importAgentSkill', id, file, tag),
   onAgentChanged: (handler) => {
     const listener = (_: IpcRendererEvent, id: string) => handler(id);
     ipcRenderer.on(notifications.agentChanged, listener);
@@ -20,7 +46,6 @@ const api: DesktopApi = {
   },
   marketCategories: (source) => invoke('marketCategories', source),
   searchMarket: (source, query, options) => invoke('searchMarket', source, query, options),
-  githubAvatar: (author) => invoke('githubAvatar', author),
   readMarketSkill: (source) => invoke('readMarketSkill', source),
   library: () => invoke('library'),
   readLibrarySkill: (id) => invoke('readLibrarySkill', id),
@@ -29,22 +54,18 @@ const api: DesktopApi = {
   readPreviewFile: (token, file) => invoke('readPreviewFile', token, file),
   closeSkillPreview: (token) => invoke('closeSkillPreview', token),
   openPreviewLink: (href) => invoke('openPreviewLink', href),
-  checkSkillUpdates: () => invoke('checkSkillUpdates'),
+  checkSkillUpdates: (mode) => invoke('checkSkillUpdates', mode),
   previewSkillUpdate: (id) => invoke('previewSkillUpdate', id),
   discardSkillUpdate: (token) => invoke('discardSkillUpdate', token),
   applySkillUpdate: (id, token) => invoke('applySkillUpdate', id, token),
   install: (source, tag) => invoke('install', source, tag),
   editTag: (id, name) => invoke('editTag', id, name),
   removeTag: (id) => invoke('removeTag', id),
-  editSkillTag: (id, tag) => invoke('editSkillTag', id, tag),
-  applyPreset: (agent, tag, enabled) => invoke('applyPreset', agent, tag, enabled),
   onLibraryRestored: (handler) => {
     const listener = () => handler();
     ipcRenderer.on(notifications.libraryRestored, listener);
     return () => ipcRenderer.removeListener(notifications.libraryRestored, listener);
   },
-  integrations: () => invoke('integrations'),
-  saveIntegrations: (config) => invoke('saveIntegrations', config),
   updateStatus: () => invoke('updateStatus'),
   onUpdateChanged: (handler) => {
     const listener = (_: IpcRendererEvent, status: UpdateStatus) => handler(status);
@@ -55,12 +76,18 @@ const api: DesktopApi = {
   downloadUpdate: () => invoke('downloadUpdate'),
   installUpdate: () => invoke('installUpdate'),
   openRelease: () => invoke('openRelease'),
+  onSyncAttention(handler) {
+    const listener = (_: IpcRendererEvent, visible: boolean) => handler(visible);
+    ipcRenderer.on(notifications.syncAttention, listener);
+    return () => ipcRenderer.removeListener(notifications.syncAttention, listener);
+  },
+  dropImport: (file) => invoke('dropImport', webUtils.getPathForFile(file)),
   backupStatus: () => invoke('backupStatus'),
   beginBackupLogin: () => invoke('beginBackupLogin'),
   cancelBackupLogin: () => invoke('cancelBackupLogin'),
   disconnectBackup: () => invoke('disconnectBackup'),
-  runBackup: () => invoke('runBackup'),
-  restoreBackup: () => invoke('restoreBackup'),
+  syncLibrary: () => invoke('syncLibrary'),
+  openLibraryFolder: () => invoke('openLibraryFolder'),
   openDeviceLogin: () => invoke('openDeviceLogin'),
   openBackupRepository: () => invoke('openBackupRepository'),
 };

@@ -1,13 +1,14 @@
-import { ArrowUpRight, BookPlus, Ellipsis, FileText, FolderOpen, Trash2 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowUpRight, BookPlus, Ellipsis, FileText, FolderOpen, Trash2, type LucideIcon } from 'lucide-react';
+import { lazy, Suspense, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { SkillSymbol } from './SkillSymbol';
 import { useLanguage } from './i18n';
+import { githubAvatarUrl } from './marketIdentity.mjs';
+import { platform } from './platform';
 import { errorMessage, localizeNotice } from './notices';
 import type { SkillPresentation, SkillPreview } from '../shared/types';
 import { Button, Dialog, DialogBody, DialogHeader, Spinner } from './ui';
 
 const SkillDocument = lazy(() => import('./SkillDocument'));
-
-const platform = new URLSearchParams(location.search).get('platform');
 
 export function SkillSkeleton() {
   return (
@@ -47,15 +48,19 @@ function navigateActions(event: KeyboardEvent<HTMLDivElement>, trigger: HTMLButt
   items[index].focus();
 }
 
-export function SkillCard({ name, description, presentation, loadContent, reveal, trash, trashLink, manage, children }: {
+export function SkillCard({ name, description, presentation, loadContent, unavailableMessage, listingUrl, reveal, trash, trashLink, manage, more = [], action, children }: {
   name: string;
   description?: string;
   presentation: SkillPresentation;
   loadContent?: () => Promise<SkillPreview>;
+  unavailableMessage?: string;
+  listingUrl?: string;
   reveal?: () => Promise<void>;
   trash?: () => Promise<void>;
   trashLink?: boolean;
   manage?: () => void;
+  more?: { Icon: LucideIcon; label: string; run(): void }[];
+  action?: ReactNode;
   children?: ReactNode;
 }) {
   const { t, language } = useLanguage();
@@ -65,35 +70,29 @@ export function SkillCard({ name, description, presentation, loadContent, reveal
   const [failedIcon, setFailedIcon] = useState<string>();
   const [failedAvatar, setFailedAvatar] = useState<string>();
   const [loadedAvatar, setLoadedAvatar] = useState<string>();
-  const [githubAvatar, setGitHubAvatar] = useState<{ author: string; url?: string }>();
   const menuId = useId();
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const { publisher, githubAuthor, iconUrl, sourceUrl } = presentation;
   const officialIcon = iconUrl && failedIcon !== iconUrl ? iconUrl : undefined;
-  const avatar = officialIcon ?? (githubAvatar?.author === githubAuthor && githubAvatar?.url !== failedAvatar ? githubAvatar?.url : undefined);
-  const initials = (publisher || name).replace(/^@/, '').slice(0, 2).toUpperCase();
-  const trashLabel = t(trashLink ? '移除本机链接' : platform === 'win32' ? '移到回收站' : '移到废纸篓');
-  const folderLabel = t('在文件夹中显示');
-  const manageLabel = t('通过 Skills Father 管理');
+  const githubIcon = githubAvatarUrl(githubAuthor);
+  const avatar = officialIcon ?? (githubIcon !== failedAvatar ? githubIcon : undefined);
+  const initials = (publisher || githubAuthor || name).replace(/^@/, '').slice(0, 1).toUpperCase();
+  const trashLabel = t(trashLink ? 'Remove local link' : platform === 'win32' ? 'Move to Recycle Bin' : 'Move to Trash');
+  const folderLabel = t('Show in folder');
+  const manageLabel = t('Manage with Skills Father');
   const actions = [
     ...(manage ? [{ key: 'manage', Icon: BookPlus, label: manageLabel, tip: manageLabel, execute: () => {
       setOpen(false);
       manage();
     } }] : []),
+    ...more.map(({ Icon, label, run }) => ({ key: label, Icon, label, tip: label, execute: () => {
+      setOpen(false);
+      run();
+    } })),
     ...(reveal ? [{ key: 'folder', Icon: FolderOpen, label: folderLabel, tip: folderLabel, execute: reveal }] : []),
-    ...(trash ? [{ key: 'trash', Icon: Trash2, label: t('删除'), tip: trashLabel, execute: trash }] : []),
+    ...(trash ? [{ key: 'trash', Icon: Trash2, label: t('Delete'), tip: trashLabel, execute: trash }] : []),
   ];
-
-  useEffect(() => {
-    if (officialIcon || !githubAuthor || !/^[a-z\d][a-z\d-]{0,38}$/i.test(githubAuthor)) return;
-    let active = true;
-    const setAvatar = (url?: string) => {
-      if (active) setGitHubAvatar({ author: githubAuthor, url: url ?? `https://github.com/${githubAuthor}.png?size=64` });
-    };
-    window.skillsFather.githubAvatar(githubAuthor).then(setAvatar, () => setAvatar());
-    return () => { active = false; };
-  }, [officialIcon, githubAuthor]);
 
   async function run(action: () => void | Promise<void>) {
     menu.current?.hidePopover();
@@ -113,58 +112,68 @@ export function SkillCard({ name, description, presentation, loadContent, reveal
         <button
           type="button"
           className="skill-card__hit"
-          aria-label={t('查看 {name} 的详情', { name })}
+          title={name}
+          aria-label={t('View details for {name}', { name })}
           onClick={() => setOpen(true)}
         />
         <div className="skill-card__main">
           <div className="skill-card__top">
-            <span className="skill-avatar" aria-hidden="true">
-              {(!avatar || loadedAvatar !== avatar) && (publisher || officialIcon || githubAuthor
-                ? <span>{initials}</span>
-                : <FileText size={16} />)}
-              {avatar && (
-                <img src={avatar} alt="" referrerPolicy="no-referrer" draggable={false} onLoad={() => setLoadedAvatar(avatar)}
-                  onError={() => { if (avatar === officialIcon) setFailedIcon(avatar); else setFailedAvatar(avatar); }} />
+            <SkillSymbol name={name} />
+            <span className="skill-name" title={name}>{name}</span>
+            <div className="skill-controls">
+              {action}
+              {actions.length > 0 && (
+                <>
+                  <Button ref={menuTrigger} size="sm" variant="ghost" iconOnly className="skill-card__more" disabled={working}
+                    aria-haspopup="menu" aria-label={t('More actions for {name}', { name })} title={t('More')}
+                    popoverTarget={menuId}>
+                    <Ellipsis size={17} aria-hidden="true" />
+                  </Button>
+                  <div id={menuId} ref={menu} popover="auto" className="skill-action-menu" role="menu"
+                    aria-label={t('More actions for {name}', { name })}
+                    onToggle={(event) => {
+                      if (event.currentTarget.matches(':popover-open')) event.currentTarget.querySelector('button')?.focus();
+                    }}
+                    onKeyDown={(event) => navigateActions(event, menuTrigger.current)}>
+                    {actions.map(({ key, Icon, label, tip, execute }) => (
+                      <button key={key} type="button" role="menuitem" tabIndex={-1} title={tip}
+                        data-tone={key === 'trash' ? 'danger' : undefined} disabled={working} onClick={() => void run(execute)}>
+                        <Icon size={15} aria-hidden="true" />{label}
+                      </button>
+                    ))}
+                  </div>
+                </>
               )}
-            </span>
-            <span className="skill-card__id">
-              <span className="skill-name" title={name}>{name}</span>
-              {publisher && <span className="skill-byline" title={publisher}>{publisher}</span>}
-            </span>
-            {actions.length > 0 && (
-              <>
-                <Button ref={menuTrigger} size="sm" variant="ghost" iconOnly className="skill-card__more" disabled={working}
-                  aria-haspopup="menu" aria-label={t('{name} 的更多操作', { name })} title={t('更多')}
-                  popoverTarget={menuId}>
-                  <Ellipsis size={17} aria-hidden="true" />
-                </Button>
-                <div id={menuId} ref={menu} popover="auto" className="skill-action-menu" role="menu"
-                  aria-label={t('{name} 的更多操作', { name })}
-                  onToggle={(event) => {
-                    if (event.currentTarget.matches(':popover-open')) event.currentTarget.querySelector('button')?.focus();
-                  }}
-                  onKeyDown={(event) => navigateActions(event, menuTrigger.current)}>
-                  {actions.map(({ key, Icon, label, tip, execute }) => (
-                    <button key={key} type="button" role="menuitem" tabIndex={-1} title={tip}
-                      data-tone={key === 'trash' ? 'danger' : undefined} disabled={working} onClick={() => void run(execute)}>
-                      <Icon size={15} aria-hidden="true" />{label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+            </div>
           </div>
           {description && <p className="skill-desc" title={description}>{description}</p>}
         </div>
-        {children && <div className="skill-card__foot">{children}</div>}
+        <div className="skill-card__foot">
+          {(publisher || githubAuthor || avatar) && (
+            <span className="skill-byline" title={publisher || githubAuthor}>
+              <span className="skill-avatar" aria-hidden="true">
+                {(!avatar || loadedAvatar !== avatar) && initials}
+                {avatar && (
+                  <img src={avatar} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false}
+                    onLoad={() => setLoadedAvatar(avatar)} onError={() => {
+                      if (avatar === officialIcon) setFailedIcon(avatar);
+                      else setFailedAvatar(avatar);
+                    }} />
+                )}
+              </span>
+              <span>{publisher || githubAuthor}</span>
+            </span>
+          )}
+          {children}
+        </div>
       </article>
 
       <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) setError(''); }} size="xl">
         <DialogHeader
-          title={name}
+          title={<span className="detail-name"><SkillSymbol name={name} /><span>{name}</span></span>}
           description={!sourceUrl && publisher ? <p className="dialog__desc">{publisher}</p> : undefined}
           actions={actions.length > 0 ? (
-            <div className="skill-detail__actions" role="group" aria-label={t('技能操作')}>
+            <div className="skill-detail__actions" role="group" aria-label={t('Skill actions')}>
               {actions.map(({ key, Icon, tip, execute }) => (
                 <Button key={key} variant="ghost" size="sm" iconOnly aria-label={tip} title={tip}
                   data-tone={key === 'trash' ? 'danger' : undefined} disabled={working} onClick={() => void run(execute)}>
@@ -172,11 +181,11 @@ export function SkillCard({ name, description, presentation, loadContent, reveal
                 </Button>
               ))}
             </div>
-          ) : undefined}
+          ) : open ? action : undefined}
         >
           {sourceUrl && (
             <p className="skill-source">
-              <span>{t('来源')}</span>
+              <span>{t('Source')}</span>
               <a href={sourceUrl} title={sourceUrl} onClick={(event) => {
                 event.preventDefault();
                 void window.skillsFather.openPreviewLink(sourceUrl).catch(() => {});
@@ -194,15 +203,15 @@ export function SkillCard({ name, description, presentation, loadContent, reveal
             {open && (loadContent ? (
               <Suspense fallback={(
                 <div className="preview preview--center">
-                  <span className="status-line"><Spinner />{t('正在读取 SKILL.md…')}</span>
+                  <span className="status-line"><Spinner />{t('Loading SKILL.md…')}</span>
                 </div>
               )}>
-                <SkillDocument load={loadContent} />
+                <SkillDocument load={loadContent} listingUrl={listingUrl} />
               </Suspense>
             ) : (
               <div className="empty">
                 <FileText size={18} aria-hidden="true" />
-                <p>{t('暂无可预览的 SKILL.md。')}</p>
+                <p>{unavailableMessage ?? t('No SKILL.md available to preview.')}</p>
               </div>
             ))}
           </div>

@@ -3,6 +3,12 @@ name: Release desktop app
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Rehearse production signing and notarization without publishing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,6 +19,9 @@ concurrency:
 
 jobs:
   build:
+    env:
+      SIGN_RELEASE: ${{ github.event_name == 'push' || inputs.sign }}
+      SKILLS_FATHER_GITHUB_CLIENT_ID: ${{ vars.SKILLS_FATHER_GITHUB_CLIENT_ID }}
     strategy:
       matrix:
         include:
@@ -21,50 +30,84 @@ jobs:
           - platform: win
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Verify stable version tag
-        shell: bash
-        run: node -e "const { version } = require('./package.json'); if (!/^\d+\.\d+\.\d+$/.test(version) || process.env.GITHUB_REF_NAME !== 'v' + version) process.exit(1)"
-      - run: npm test
-      - run: npm run build
+      - name: Verify repository, version and OAuth configuration
+        run: node scripts/check-release.cjs
+      - run: npm run check
       - name: Build macOS installers
         if: matrix.platform == 'mac'
         shell: bash
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_LINK: ${{ env.SIGN_RELEASE == 'true' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ env.SIGN_RELEASE == 'true' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ env.SIGN_RELEASE == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ env.SIGN_RELEASE == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ env.SIGN_RELEASE == 'true' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
-          : "${CSC_LINK:?Missing MAC_CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing MAC_CSC_KEY_PASSWORD}"
-          : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+          signing=()
+          if [[ "$SIGN_RELEASE" == true ]]; then
+            : "${CSC_LINK:?Missing MAC_CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing MAC_CSC_KEY_PASSWORD}"
+            : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+            signing+=(--config.forceCodeSigning=true --config.mac.notarize=true)
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            signing+=(--config.mac.identity=- --config.mac.hardenedRuntime=false --config.mac.notarize=false)
+          fi
           npx --no-install electron-builder --mac dmg zip --universal --publish never \
-            --config.forceCodeSigning=true --config.publish.provider=github \
+            "${signing[@]}" --config.publish.provider=github \
             --config.publish.owner="${GITHUB_REPOSITORY_OWNER}" --config.publish.repo="${GITHUB_REPOSITORY#*/}"
+          app="dist/mac-universal/Skills Father.app"
+          for arch in arm64 x86_64; do
+            lipo "$app/Contents/MacOS/Skills Father" -verify_arch "$arch"
+          done
+          codesign --verify --deep --strict "$app"
+          if [[ "$SIGN_RELEASE" == true ]]; then
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=4 "$app"
+          fi
       - name: Build Windows installer
         if: matrix.platform == 'win'
         shell: bash
         env:
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ env.SIGN_RELEASE == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ env.SIGN_RELEASE == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
+          if [[ -n "${WIN_CSC_LINK:-}" || -n "${WIN_CSC_KEY_PASSWORD:-}" ]]; then
+            : "${WIN_CSC_LINK:?Missing WIN_CSC_LINK}" "${WIN_CSC_KEY_PASSWORD:?Missing WIN_CSC_KEY_PASSWORD}"
+            echo 'VERIFY_WINDOWS_SIGNATURE=true' >> "$GITHUB_ENV"
+          else
+            echo "::warning::Building unsigned Windows installers."
+            unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+          fi
           npx --no-install electron-builder --win nsis --x64 --arm64 --publish never \
             --config.publish.provider=github \
             --config.publish.owner="${GITHUB_REPOSITORY_OWNER}" --config.publish.repo="${GITHUB_REPOSITORY#*/}"
-      - name: Verify update manifest and assets
+      - name: Verify Windows installers and installed executables
+        if: matrix.platform == 'win' && env.VERIFY_WINDOWS_SIGNATURE == 'true'
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path 'dist/*.exe', 'dist/win*-unpacked/Skills Father.exe' -File
+          if ($files.Count -ne 5) { throw 'Expected three installers and two application binaries.' }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+              throw "Missing valid timestamped Authenticode signature for $($file.Name)."
+            }
+          }
+      - name: Verify update manifest, installers and block maps
         run: node scripts/verify-release.cjs dist ${{ matrix.platform }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.platform }}
           if-no-files-found: error
@@ -76,14 +119,16 @@ jobs:
             dist/*.blockmap
             dist/latest.yml
             dist/latest-mac.yml
+            dist/SHA256SUMS.${{ matrix.platform }}
 
   publish:
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: assets
@@ -94,8 +139,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          test -f assets/latest.yml
-          test -f assets/latest-mac.yml
+          cd assets
+          # Check the merged download against both verified builds before touching a release.
+          shopt -s nullglob
+          files=(latest.yml latest-mac.yml *.exe *.dmg *.zip *.blockmap)
+          test "${#files[@]}" -eq 12
+          export LC_ALL=C
+          sha256sum "${files[@]}" | sort > SHA256SUMS
+          sort SHA256SUMS.mac SHA256SUMS.win | diff -u - SHA256SUMS
           tag="$GITHUB_REF_NAME"
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$draft" != "true" ]]; then
@@ -103,7 +154,8 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$tag" --verify-tag --draft --generate-notes
+            gh release create "$tag" --verify-tag --draft --title "Skills Father $tag" --generate-notes \
+              --notes "Download the universal DMG for macOS (Apple silicon and Intel) or the Windows installer matching your CPU (x64 or ARM64). If unsure on Windows, choose the combined win.exe. Update manifests and block maps are for the app."
           fi
-          gh release upload "$tag" assets/* --clobber
+          gh release upload "$tag" "${files[@]}" SHA256SUMS --clobber
           gh release edit "$tag" --draft=false

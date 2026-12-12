@@ -3,43 +3,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { crc32 } = require('node:zlib');
+const { zipFiles } = require('./helpers/zip.cjs');
 const { extractSkill, readMarketSkill } = require('../src/main/services/skill-package.cjs');
-
-function zipFiles(entries) {
-  const files = [];
-  const directory = [];
-  let offset = 0;
-  for (const [filename, text] of Object.entries(entries)) {
-    const name = Buffer.from(`repo-HEAD/${filename}`);
-    const data = Buffer.from(text);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50);
-    header.writeUInt16LE(20, 4);
-    header.writeUInt32LE(crc32(data), 14);
-    header.writeUInt32LE(data.length, 18);
-    header.writeUInt32LE(data.length, 22);
-    header.writeUInt16LE(name.length, 26);
-    files.push(header, name, data);
-
-    const record = Buffer.alloc(46);
-    record.writeUInt32LE(0x02014b50);
-    header.copy(record, 6, 4, 28);
-    record.writeUInt32LE(offset, 42);
-    directory.push(record, name);
-    offset += header.length + name.length + data.length;
-  }
-
-  const centralDirectory = Buffer.concat(directory);
-  const end = Buffer.alloc(22);
-  const count = Object.keys(entries).length;
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(count, 8);
-  end.writeUInt16LE(count, 10);
-  end.writeUInt32LE(centralDirectory.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...files, centralDirectory, end]);
-}
 
 test('market preview and extraction prefer the shared skill when several agent variants exist', async (t) => {
   const shared = '---\nname: tool\ndescription: Shared\n---\n# Shared';
@@ -63,5 +28,43 @@ test('market preview and extraction prefer the shared skill when several agent v
   assert.deepEqual((await fs.readdir(directory)).sort(), ['SKILL.md', 'reference.md']);
 
   const ambiguous = zipFiles({ '.agent/skills/tool/SKILL.md': agent, '.claude/skills/tool/SKILL.md': agent });
-  await assert.rejects(extractSkill(source, ambiguous, directory), /无法唯一定位/);
+  await assert.rejects(extractSkill(source, ambiguous, directory), /identify a single matching/);
+});
+
+test('preview, ZIP listing and extraction agree on a small header with a large body', async (t) => {
+  const { listArchive } = require('../src/main/services/skill-package.cjs');
+  const content = '\uFEFF---\r\nname: guide\r\ndescription: Example\r\n---\r\n' + 'A longer section.\n'.repeat(29000);
+  const archive = zipFiles({ 'guide/SKILL.md': content });
+  const source = { provider: 'skills-sh', repo: 'example/tools', skill: 'guide' };
+  t.mock.method(globalThis, 'fetch', async () => new Response(archive));
+  const preview = await readMarketSkill(source);
+  t.after(() => preview.close());
+  assert.equal((await preview.read(preview.entry)).text, content.slice(1));
+  const entries = await listArchive({ provider: 'archive' }, archive);
+  assert.deepEqual(entries.map(({ name }) => name), ['guide']);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-large-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  assert.equal((await extractSkill(source, archive, directory)).name, 'guide');
+  assert.equal(await fs.readFile(path.join(directory, 'SKILL.md'), 'utf8'), content);
+});
+
+test('only YAML bytes count toward the header limit, including when the body is too large to preview', async (t) => {
+  const { listArchive, maxManifestBytes, readArchiveSkill } = require('../src/main/services/skill-package.cjs');
+  const prefix = 'name: handbook\ndescription: ';
+  const header = prefix.padEnd(maxManifestBytes, 'a');
+  const content = '---\n' + header + '\n---\n' + 'b'.repeat(1024 * 1024);
+  const archive = zipFiles({
+    'handbook/SKILL.md': content,
+    'oversized/SKILL.md': '---\n' + header + 'x\n---\nShort body',
+  });
+  const source = { provider: 'skills-sh', repo: 'example/docs', skill: 'handbook' };
+  const results = await listArchive(source, archive);
+  assert.deepEqual(results.map((item) => item.folder), ['handbook']);
+  const preview = await readArchiveSkill(source, archive);
+  t.after(() => preview.close());
+  assert.equal((await preview.read(preview.entry)).kind, 'large');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-handbook-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await extractSkill(source, archive, directory);
+  assert.equal((await fs.stat(path.join(directory, 'SKILL.md'))).size, Buffer.byteLength(content));
 });

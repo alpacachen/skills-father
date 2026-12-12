@@ -1,245 +1,275 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
-const { readJson, writeJson, jsonHeaders, clientPattern } = require('./integrations.cjs');
-const { maxBackupBytes } = require('./snapshot.cjs');
+const { readJson, writeJson } = require('./json-store.cjs');
+const { clientPattern } = require('./app-config.cjs');
+const { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError } = require('./github-client.cjs');
+const { issueCredentials, readCredentials } = require('./github-credentials.cjs');
+const { includesPath } = require('./deployment.cjs');
+const { syncLibrary } = require('./library-sync.cjs');
+const { safeSyncMessage } = require('./sensitive.cjs');
 
 const repository = 'skills-father-backup';
-const backupFile = 'skills-father.snapshot.json.gz';
-const everyDay = 24 * 60 * 60 * 1000;
-const raw = 'application/vnd.github.raw+json';
+const syncInterval = 5 * 60 * 1000;
 
-function fingerprint(buffer) {
-  return createHash('sha256').update(buffer).digest('hex');
-}
-
-function createGitHubBackup({ directory, library, safeStorage, installedAgents, onRestore = () => {}, request = fetch }) {
+function createGitHubBackup({ directory, library, safeStorage, clientId, installedAgents, onRestore = () => {}, onAttention = (_visible) => {}, request = fetch }) {
   const stateFile = path.join(directory, 'github-backup.json');
+  const { api, oauth } = createGitHubClient(request);
+  const configured = typeof clientId === 'string' && clientPattern.test(clientId);
   let flow = null;
   let work = null;
   let notice = null;
+  let reauthorizationRequired = false;
+  let review = null;
+  const historyFile = path.join(directory, 'github-sync-history.json');
 
-  function statusMessage(error) {
-    return error instanceof Error ? error.message : 'GitHub 备份操作失败。';
+  async function history(connection) {
+    if (!connection?.repositoryId) return [];
+    const log = await readJson(historyFile).catch(() => null);
+    return log?.repositoryId === connection.repositoryId && Array.isArray(log.entries) ? log.entries : [];
   }
 
-  async function api(endpoint, token, options = {}) {
-    const { method = 'GET', body, accept = jsonHeaders.Accept, nullable = false } = options;
-    const response = await request(`https://api.github.com${endpoint}`, {
-      method, redirect: 'error', signal: AbortSignal.timeout(90000),
-      headers: { ...jsonHeaders, Accept: accept, Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    if (nullable && response.status === 404) return null;
-    if (response.status === 401) throw new Error('GitHub 登录已失效，请重新绑定。');
-    if (!response.ok) throw new Error(`GitHub 请求失败（HTTP ${response.status}）。`);
-    return response;
+  async function record(connection, entry) {
+    if (!connection?.repositoryId) return;
+    const previous = await history(connection);
+    const last = previous[0];
+    // Idle sync ticks should not evict the latest useful commit or its recovery copies.
+    if (entry.kind === 'success' && last?.kind === 'success' && last.commit === entry.commit && !entry.copies) return;
+    if (entry.kind === 'error' && last?.kind === 'error' && last.error === entry.error) return;
+    const entries = [{ time: new Date().toISOString(), ...entry }, ...previous].slice(0, 30);
+    await writeJson(historyFile, { repositoryId: connection.repositoryId, entries }).catch(() => {});
   }
 
-  async function oauth(endpoint, fields) {
-    const response = await request(`https://github.com/login/${endpoint}`, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields),
-    });
-    if (!response.ok) throw new Error(`无法完成 GitHub 授权（HTTP ${response.status}）。`);
-    const result = await response.json();
-    return result;
+  function requireReview(token) {
+    if (!review || review.summary.token !== token || work || flow) throw new Error('The sync review changed. Check the latest files.');
+    return review;
   }
 
   function endpoint(login, suffix = '') {
     return `/repos/${encodeURIComponent(login)}/${repository}${suffix}`;
   }
 
-  async function getBackup(login, token) {
-    const repo = await api(endpoint(login), token);
-    if (!(await repo.json()).private) throw new Error(`配置的 GitHub 仓库 ${repository} 需要是私有仓库。`);
-    const response = await api(endpoint(login, `/contents/${backupFile}`), token,
-      { accept: 'application/vnd.github.object+json', nullable: true });
-    if (!response) return null;
-    const file = await response.json();
-    if (file.type !== 'file' || !/^[a-f0-9]{40,64}$/.test(file.sha) || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > maxBackupBytes) {
-      throw new Error('GitHub 上的快照文件不受支持。');
+  function requirePrivateRepository(repo, expectedId) {
+    if (repo.private !== true) throw new Error(`The GitHub repository ${repository} must be private.`);
+    if (!Number.isSafeInteger(repo.id) || repo.id <= 0 || (expectedId && expectedId !== repo.id)) {
+      throw new Error('The sync repository identity changed. Check the repository before reconnecting.');
     }
-    return file;
   }
 
-  async function readBackup(login, token, file) {
-    if (file.encoding === 'base64' && file.content) {
-      const bytes = Buffer.from(file.content, 'base64');
-      if (bytes.length !== file.size) throw new Error('GitHub 快照的大小不一致。');
-      return bytes;
+  async function sync(connection, token, approval) {
+    async function verifiedRepository() {
+      const info = await (await api(endpoint(connection.login), token)).json();
+      requirePrivateRepository(info, connection.repositoryId);
+      return info;
     }
-    const response = await api(endpoint(login, `/git/blobs/${file.sha}`), token, { accept: raw });
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      if (size > maxBackupBytes || size > file.size) throw new Error('GitHub 快照的大小不一致。');
-      chunks.push(chunk);
-    }
-    if (size !== file.size) throw new Error('GitHub 快照未完整下载。');
-    return Buffer.concat(chunks, size);
-  }
 
-  async function restore(connection, token, remote) {
-    const bytes = await readBackup(connection.login, token, remote);
-    const result = await library.restore(bytes, await installedAgents());
-    onRestore();
-    await writeJson(stateFile, { ...connection, remoteSha: remote.sha, hash: fingerprint(bytes), lastBackup: remote.sha === connection.remoteSha ? connection.lastBackup : null,
-      lastSync: new Date().toISOString(), pendingAgents: result.skipped });
-    notice = { kind: 'success', text: `恢复了 ${result.count} 个 Skill。${result.skipped.length ? ` ${result.skipped.join('、')} 的预设待应用。` : ''}` };
-  }
-
-  async function backup(connection, token, remote) {
-    const { skills } = await library.list();
-    if (remote && !connection.remoteSha && !skills.length) return restore(connection, token, remote);
-    const bytes = await library.snapshot();
-    const hash = fingerprint(bytes);
-    if ((remote?.sha || null) !== connection.remoteSha) {
-      if (remote && fingerprint(await readBackup(connection.login, token, remote)) === hash) {
-        await writeJson(stateFile, { ...connection, remoteSha: remote.sha, hash, lastSync: new Date().toISOString() });
-        notice = { kind: 'success', text: '本机技能库与已有备份一致。' };
-        return;
-      }
-      throw new Error('远端备份已变更。可以在空技能库恢复，当前库和远端文件均已保留。');
+    const info = await verifiedRepository();
+    if (!connection.repositoryId) {
+      connection.repositoryId = info.id;
+      await writeJson(stateFile, connection);
     }
-    if (remote && hash === connection.hash) {
-      await writeJson(stateFile, { ...connection, lastSync: new Date().toISOString() });
-      notice = { kind: 'success', text: '技能库已备份到最新状态。' };
+    const result = await syncLibrary({
+      library, installedAgents, login: connection.login, repository, branch: info.default_branch,
+      review: { first: !connection.gitHead, identity: info.id, approval },
+      token, request, pinned: connection.remoteSha, beforePush: verifiedRepository, onRestore,
+    });
+    review = result.review || null;
+    if (review) {
+      await record(connection, { kind: 'review', conflicts: review.summary.conflicts, flagged: review.summary.flagged });
+      onAttention(true);
       return;
     }
-    const response = await api(endpoint(connection.login, `/contents/${backupFile}`), token, {
-      method: 'PUT', body: { message: 'Back up Skills Father library', content: bytes.toString('base64'), ...(remote ? { sha: remote.sha } : {}) },
-    });
-    const updated = await response.json();
-    if (!/^[a-f0-9]{40,64}$/.test(updated.content?.sha || '')) throw new Error('GitHub 未返回新的备份版本。');
-    const date = new Date().toISOString();
-    await writeJson(stateFile, { ...connection, remoteSha: updated.content.sha, hash, lastBackup: date, lastSync: date });
-    notice = { kind: 'success', text: `已备份 ${skills.length} 个 Skill。` };
+    const { remoteSha, hash, lastBackup, ...credentials } = connection;
+    await writeJson(stateFile, { ...credentials, gitHead: result.commit,
+      lastSync: new Date().toISOString(), pendingAgents: result.skipped });
+    notice = { kind: 'success', text: 'Library synced.' };
+    await record(connection, { kind: 'success', commit: result.commit, count: result.count, copies: result.copies });
+    onAttention(!!result.skipped.length);
   }
 
-  async function connect(token) {
-    const encrypted = safeStorage.encryptString(token).toString('base64');
+  async function connect(result) {
+    const credentials = issueCredentials(safeStorage, clientId, result);
+    const token = result.access_token;
     const user = await (await api('/user', token)).json();
     const login = user?.login;
-    if (typeof login !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) throw new Error('无法识别 GitHub 账号。');
-    const existing = await api(endpoint(login), token, { nullable: true });
-    if (existing) {
-      if (!(await existing.json()).private) throw new Error(`同名仓库 ${repository} 已存在且公开，请将它设为私有后重试。`);
-    } else {
-      const created = await api('/user/repos', token, {
-        method: 'POST', body: { name: repository, private: true, auto_init: true, description: 'Private Skills Father library backup' },
+    if (typeof login !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) throw new Error('Couldn’t identify your GitHub account.');
+    const saved = await readJson(stateFile);
+    const previous = typeof saved?.login === 'string' && saved.login.toLowerCase() === login.toLowerCase() ? saved : null;
+    let repo = await api(endpoint(login), token, { nullable: true });
+    if (!repo) {
+      if (previous?.repositoryId) throw new Error('The sync repository is missing. Check the repository before reconnecting.');
+      repo = await api('/user/repos', token, {
+        method: 'POST', body: { name: repository, private: true, auto_init: true, description: 'Private Skills Father library' },
       });
-      if (!(await created.json()).private) throw new Error('GitHub 未确认已创建私有仓库。');
     }
-    const connection = { login, encrypted, remoteSha: null,
-      hash: null, lastBackup: null, lastSync: null, pendingAgents: [] };
+    const info = await repo.json();
+    requirePrivateRepository(info, previous?.repositoryId);
+    const connection = { lastSync: null, pendingAgents: [],
+      ...previous, ...credentials, login, repositoryId: info.id };
     await writeJson(stateFile, connection);
-    const remote = await getBackup(login, token);
-    await backup(connection, token, remote);
+    reauthorizationRequired = false;
+    review = null;
+    await sync(connection, token);
   }
 
-  function poll(session, wait) {
-    session.timer = setTimeout(async () => {
-      if (flow !== session) return;
-      if (session.expires <= Date.now()) {
-        flow = null;
-        notice = { kind: 'error', text: '设备验证码已过期，请重新连接。' };
-        return;
-      }
-      try {
-        const result = await oauth('oauth/access_token', {
-          client_id: session.clientId, device_code: session.deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-        });
-        if (flow !== session) return;
-        if (result.error === 'authorization_pending') return poll(session, session.interval);
-        if (result.error === 'slow_down') {
-          session.interval += 5000;
-          return poll(session, session.interval);
-        }
-        if (typeof result.access_token !== 'string' || !result.access_token) throw new Error('GitHub 授权未完成，请重新连接。');
-        flow = null;
-        work = 'connecting';
-        await connect(result.access_token);
-      } catch (error) {
-        if (flow === session || work === 'connecting') {
-          flow = null;
-          notice = { kind: 'error', text: statusMessage(error) };
-        }
-      } finally {
-        if (work === 'connecting') work = null;
-      }
-    }, wait);
+  function stopLogin() {
+    if (!flow) return;
+    const session = flow;
+    flow = null;
+    clearTimeout(session.timer);
+    session.controller.abort();
+    notice = null;
+  }
+
+  function schedulePoll(session) {
+    const wait = Math.min(session.interval, session.expires - Date.now());
+    session.timer = setTimeout(() => poll(session), Math.max(0, wait));
     session.timer.unref();
   }
 
-  async function synchronize(mode, auto = false) {
-    if (work || flow) return;
-    work = mode;
+  async function poll(session) {
+    if (flow !== session) return;
+    const expired = 'The device code has expired. Reconnect to get a new code.';
+    let result;
     try {
-      const connection = await readJson(stateFile);
-      if (!connection) return;
-      if (auto && connection.lastSync && Date.now() - Date.parse(connection.lastSync) < everyDay) return;
+      if (session.expires <= Date.now()) throw new Error(expired);
+      result = await oauth('oauth/access_token', {
+        client_id: clientId, device_code: session.deviceCode, grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      }, session.controller.signal);
+      if (flow !== session) return;
       notice = null;
-      let token;
-      try { token = safeStorage.decryptString(Buffer.from(connection.encrypted, 'base64')); }
-      catch { throw new Error('无法读取本机保存的 GitHub 登录，请重新绑定。'); }
-      const remote = await getBackup(connection.login, token);
-      if (mode === 'restoring') {
-        if (!remote) throw new Error('私有仓库里还没有备份。');
-        await restore(connection, token, remote);
-      } else await backup(connection, token, remote);
+      if (result.error === 'slow_down') session.interval += 5000;
+      if (result.error === 'authorization_pending' || result.error === 'slow_down') return schedulePoll(session);
+      if (result.error === 'expired_token') throw new Error(expired);
+      if (result.error === 'access_denied') throw new Error('GitHub authorization was denied. Reconnect to try again.');
+      if (typeof result.access_token !== 'string' || !result.access_token) throw new Error('GitHub authorization wasn’t completed. Try reconnecting.');
     } catch (error) {
-      notice = { kind: 'error', text: statusMessage(error) };
+      if (flow !== session) return;
+      if (error instanceof GitHubNetworkError && Date.now() < session.expires) {
+        notice = { kind: 'error', text: 'GitHub connection interrupted. Retrying with the current code…' };
+        return schedulePoll(session);
+      }
+      flow = null;
+      notice = { kind: 'error', text: safeSyncMessage(error) };
+      return;
+    }
+
+    // Only the token poll is retryable. Connecting can create a repository or sync the library.
+    flow = null;
+    work = 'connecting';
+    try { await connect(result); }
+    catch (error) {
+      notice = { kind: 'error', text: safeSyncMessage(error) };
+      await record(await readJson(stateFile).catch(() => null), { kind: 'error', error: notice.text });
+      onAttention(true);
+    }
+    finally { work = null; }
+  }
+
+  async function synchronize(auto = false, approval) {
+    if (work || flow || (auto && review)) return;
+    let connection;
+    work = 'syncing';
+    try {
+      connection = await readJson(stateFile);
+      if (!connection) return;
+      if (auto && (!connection.gitHead || reauthorizationRequired || (connection.lastSync && Date.now() - Date.parse(connection.lastSync) < syncInterval))) return;
+      notice = null;
+      const token = await accessToken(connection);
+      await sync(connection, token, approval);
+    } catch (error) {
+      if (error instanceof GitHubAuthorizationError) reauthorizationRequired = true;
+      notice = { kind: 'error', text: safeSyncMessage(error) };
+      await record(connection, { kind: 'error', error: notice.text });
+      onAttention(true);
     } finally {
       work = null;
     }
   }
 
+  async function accessToken(connection) {
+    const { access, refresh } = readCredentials(safeStorage, connection);
+    if (!connection.expiresAt || connection.expiresAt > Date.now() + 60_000) return access;
+    if (!refresh || !clientPattern.test(connection.clientId || '')) throw new GitHubAuthorizationError();
+    const result = await oauth('oauth/access_token', {
+      client_id: connection.clientId, grant_type: 'refresh_token', refresh_token: refresh,
+    });
+    Object.assign(connection, issueCredentials(safeStorage, connection.clientId, result));
+    await writeJson(stateFile, connection);
+    return result.access_token;
+  }
+
   async function status() {
     const connection = await readJson(stateFile);
     return {
-      login: connection?.login || null, repository, lastBackup: connection?.lastBackup || null,
+      review: review?.summary || null, history: await history(connection),
+      configured, reauthorizationRequired, needsFirstSync: !!connection && !connection.gitHead,
+      login: connection?.login || null, repository,
       lastSync: connection?.lastSync || null, pendingAgents: connection?.pendingAgents || [],
       device: flow?.deviceCode ? { code: flow.userCode, expires: flow.expires } : null,
-      working: work,
+      working: flow && !flow.deviceCode ? 'authorizing' : work,
       notice,
     };
   }
 
   return {
     status,
-    async begin(clientId) {
-      if (!clientPattern.test(clientId)) throw new Error('请先填写启用了 Device Flow 的 GitHub OAuth Client ID。');
+    async begin() {
+      if (!configured) throw new Error('GitHub sync is unavailable in this build.');
       if (work || flow) return status();
       if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) {
-        throw new Error('当前系统的凭据存储不可用。');
+        throw new Error('The system credential store is unavailable.');
       }
-      work = 'authorizing';
+      const session = { controller: new AbortController() };
+      flow = session;
       notice = null;
       try {
-        const device = await oauth('device/code', { client_id: clientId, scope: 'repo' });
-        if (!device.device_code || !device.user_code || !Number.isFinite(device.expires_in)) throw new Error('无法取得 GitHub 设备验证码。');
-        flow = { clientId, deviceCode: device.device_code, userCode: device.user_code,
-          expires: Date.now() + device.expires_in * 1000, interval: Math.max(1, Number(device.interval) || 5) * 1000 };
-        poll(flow, flow.interval);
-      } finally { work = null; }
+        const device = await oauth('device/code', { client_id: clientId, scope: 'repo' }, session.controller.signal);
+        if (flow !== session) return status();
+        if (!device.device_code || !device.user_code || !Number.isFinite(device.expires_in) || device.expires_in <= 0) {
+          throw new Error('Couldn’t get a GitHub device code.');
+        }
+        Object.assign(session, {
+          deviceCode: device.device_code, userCode: device.user_code,
+          expires: Date.now() + device.expires_in * 1000, interval: Math.max(1, Number(device.interval) || 5) * 1000,
+        });
+        schedulePoll(session);
+      } catch (error) {
+        if (flow === session) {
+          flow = null;
+          notice = { kind: 'error', text: safeSyncMessage(error) };
+        }
+      }
       return status();
     },
-    cancel() { clearTimeout(flow?.timer); flow = null; return status(); },
+    cancel() { stopLogin(); return status(); },
     async disconnect() {
-      if (work) throw new Error('等待当前备份操作结束后再解除绑定。');
+      if (work) throw new Error('Wait for sync to finish before disconnecting.');
       work = 'disconnecting';
-      clearTimeout(flow?.timer);
-      flow = null;
-      try { await fs.rm(stateFile, { force: true }); notice = null; }
+      stopLogin();
+      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; onAttention(false); }
       finally { work = null; }
       return status();
     },
-    async backup() { await synchronize('backing-up'); return status(); },
-    async restore() { await synchronize('restoring'); return status(); },
-    tick: () => synchronize('backing-up', true),
+    async sync() { await synchronize(); return status(); },
+    review: (token) => requireReview(token).detail,
+    compare: (token, file) => requireReview(token).compare(file),
+    async exportCopy(token, file, side, dir) {
+      const target = await fs.realpath(dir);
+      if (includesPath(await fs.realpath(library.directory), target)) throw new Error('Choose a folder outside the synced library.');
+      return requireReview(token).exportCopy(file, side, target);
+    },
+    async copies(id) {
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)
+          || !(await history(await readJson(stateFile))).some((entry) => entry.copies === id)) throw new Error('This version could not be found.');
+      return path.join(path.dirname(library.directory), 'conflict-copies', id);
+    },
+    async approve(token, choices, includeSensitive = false) {
+      const pending = requireReview(token);
+      if (!Array.isArray(choices) || choices.length !== pending.summary.conflicts) throw new Error('Choose a version for every conflict.');
+      await synchronize(false, { proof: pending.proof, choices, includeSensitive });
+      return status();
+    },
+    tick: () => synchronize(true),
   };
 }
 
