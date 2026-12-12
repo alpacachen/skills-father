@@ -5,7 +5,7 @@
 | Trigger | Result |
 | --- | --- |
 | Pull request or push to `main` | Build and test on Ubuntu, macOS and Windows with Node.js 24. |
-| Manual dispatch of **Release desktop app** | Build and check installers. Leave **sign** off for an ad-hoc rehearsal, or enable it to test production signing. Neither option publishes a release. |
+| Owner dispatch of **Release desktop app** from `main` | Build and check installers. Leave **sign** off for an ad-hoc rehearsal, or enable it to test production signing. Neither option publishes a release. |
 | Push a matching stable `vX.Y.Z` tag | Build both desktop platforms and publish a GitHub Release after both artifact checks pass. |
 
 `package.json` defines the canonical release repository for packaged, local and development builds. Settings can check the release feed without taking a user-supplied URL. Desktop builds install in-app updates only when packaged with the expected GitHub feed. Development builds can open the official release page.
@@ -17,17 +17,28 @@ If the anonymous GitHub API reaches its request limit, the manual check reads th
 | GitHub Actions setting | Purpose |
 | --- | --- |
 | Repository variable `SKILLS_FATHER_GITHUB_CLIENT_ID` | [Public Device Flow client identifier](github-backup.md#set-up-the-public-oauth-client) for sync |
-| Secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | Developer ID Application certificate and password |
-| Secrets `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Apple notarization |
+| `macos-signing` environment secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | Base64-encoded, encrypted Developer ID Application P12 and its password |
+| `macos-signing` environment secrets `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | Apple notarization |
 | Optional secrets `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Windows Authenticode signing |
 
 A tag always requires the OAuth Client ID, macOS signing identity and notarization credentials. Windows signing is optional. If either Windows secret is configured for a signed run, provide both. Never add secrets to a checkout or a release artifact.
+
+### Release permissions
+
+- Keep Apple credentials in the protected `macos-signing` environment. Never duplicate them as repository or organization secrets. Only the signed macOS job requests this environment. Keep the shared `desktop-build` environment free of Apple credentials.
+- Allow the `main` branch and `v*.*.*` tags in that environment. Require the repository owner to review deployments and disable administrator bypass. The sole owner must be allowed to approve their own run.
+- Limit changes to `main` and creation of `v*` tags to the owner. Block deletion and force-pushes on `main` and prevent version tag changes or deletion. The workflow also verifies that the commit belongs to the history of `main`.
+- Keep the default workflow token read-only, require approval for external contributors, restrict third-party actions and pin actions to full commit hashes. Only the tag publication job needs `contents: write`.
+
+Before approving a deployment, open the run and confirm its event, commit and workflow diff. Check the lockfile and packaging scripts at that commit. Choose **Review deployments → macos-signing → Approve and deploy** only for the intended run. Both the initiating actor and the actor requesting a rerun must be the repository owner.
+
+For local verification, store an app-specific password in the login keychain with `xcrun notarytool store-credentials skills-father-notary --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID"` and enter the password at the protected prompt. Check the profile with `xcrun notarytool history --keychain-profile skills-father-notary`. Set `APPLE_KEYCHAIN_PROFILE=skills-father-notary` for a local signed electron-builder run. Keep the credential value out of command arguments, shell history and environment files.
 
 ## Rehearse before tagging
 
 1. On the default branch, open **Actions → Release desktop app → Run workflow**. Leave **sign** unchecked. This builds an ad-hoc Mac app and unsigned Windows installers. The build steps receive no signing secrets.
 2. Download the workflow artifacts and check fresh installs in isolated profiles. Exercise [the core flows](core-flow-testing.md). Test the universal DMG on Apple silicon and Intel, and test Windows installs on both architectures.
-3. After provisioning the production credentials, repeat with **sign** checked. This uses the same signing checks as a tag push. Verify the notarization ticket and run the downloaded installers on clean machines. A manual run never creates or publishes a GitHub Release.
+3. After provisioning the production credentials, repeat with **sign** checked. Review the protected environment as described above. This uses the same checks for the Developer ID, signing team, hardened runtime and notarization as a tag push. Run the downloaded installers on clean machines. A manual run never creates or publishes a GitHub Release.
 4. Review the commit and the results of both builds. An ad-hoc Mac build alone cannot establish release readiness.
 
 Each job validates the expected architecture-specific downloads, fallback order and SHA-512 digests. It also checks every block of the generated v2 update maps against the installer using BLAKE2b. Run `node scripts/verify-release.cjs dist mac` or `node scripts/verify-release.cjs dist win` to recheck a complete set of files. The verifier also writes `SHA256SUMS.mac` or `SHA256SUMS.win`. Before opening a draft, the publish job recomputes the checksums for all twelve files and compares them with both builds. It publishes one combined `SHA256SUMS` file. The local `package:mac` and `package:win` scripts only produce developer ZIPs.

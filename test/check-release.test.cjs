@@ -7,6 +7,8 @@ const { parse } = require('yaml');
 const { version } = require('../package.json');
 const { releaseRepository } = require('../src/main/services/app-config.cjs');
 
+const workflow = parse(fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8'));
+
 function preflight(overrides) {
   const env = {
     ...process.env,
@@ -36,8 +38,6 @@ test('only unsigned rehearsals can run without a public OAuth client ID', () => 
 });
 
 test('only a successful tag build can publish, with a token scoped to the upload step', () => {
-  const file = path.join(__dirname, '../.github/workflows/release.yml');
-  const workflow = parse(fs.readFileSync(file, 'utf8'));
   const { build, publish } = workflow.jobs;
   assert.deepEqual(workflow.on.push, { tags: ['v*'] });
   assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, false);
@@ -48,4 +48,21 @@ test('only a successful tag build can publish, with a token scoped to the upload
   assert.equal(publish.permissions.contents, 'write');
   const upload = publish.steps.find((step) => step.run?.includes('gh release upload'));
   assert.equal(upload.env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
+});
+
+test('only owner-initiated signed macOS builds can request the protected Apple environment', () => {
+  const { build, publish } = workflow.jobs;
+  assert.match(build.if, /github\.actor == github\.repository_owner/);
+  assert.match(build.if, /github\.triggering_actor == github\.repository_owner/);
+  assert.match(build.if, /github\.ref == 'refs\/heads\/main'/);
+  assert.equal(build.environment,
+    "${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.sign) && 'macos-signing' || 'desktop-build' }}");
+  assert.equal(publish.environment, undefined);
+  const signing = build.steps.filter((step) => /secrets\.(MAC_CSC_|APPLE_)/.test(JSON.stringify(step)));
+  assert.equal(signing.length, 1);
+  assert.equal(signing[0].if, "matrix.platform == 'mac'");
+  assert.ok(Object.values(signing[0].env).every((value) => value.includes("env.SIGN_RELEASE == 'true' && secrets.")));
+  assert.match(signing[0].run, /TeamIdentifier=\$APPLE_TEAM_ID/);
+  assert.match(signing[0].run, /xcrun stapler validate/);
+  assert.doesNotMatch(JSON.stringify([workflow.env, build.env, publish]), /secrets\.(MAC_CSC_|APPLE_)/);
 });

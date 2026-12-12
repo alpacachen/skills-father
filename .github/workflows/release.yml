@@ -19,6 +19,12 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    # Only the signed macOS job can request access to the Apple credentials.
+    environment: ${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.sign) && 'macos-signing' || 'desktop-build' }}
     env:
       SIGN_RELEASE: ${{ github.event_name == 'push' || inputs.sign }}
       SKILLS_FATHER_GITHUB_CLIENT_ID: ${{ vars.SKILLS_FATHER_GITHUB_CLIENT_ID }}
@@ -35,6 +41,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require a commit in the history of main
+        shell: bash
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -72,6 +82,10 @@ jobs:
           done
           codesign --verify --deep --strict "$app"
           if [[ "$SIGN_RELEASE" == true ]]; then
+            signature=$(codesign --display --verbose=4 "$app" 2>&1)
+            grep -q '^Authority=Developer ID Application: ' <<< "$signature"
+            grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$signature"
+            grep -Eq '^CodeDirectory .*flags=.*runtime' <<< "$signature"
             xcrun stapler validate "$app"
             spctl --assess --type execute --verbose=4 "$app"
           fi
