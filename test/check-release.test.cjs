@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parse } = require('yaml');
-const { version } = require('../package.json');
+const { version, build: packaging } = require('../package.json');
 const { releaseRepository } = require('../src/main/services/app-config.cjs');
 
 const workflow = parse(fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8'));
@@ -15,7 +15,6 @@ function preflight(overrides) {
     GITHUB_REPOSITORY: releaseRepository,
     GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_REF_NAME: 'main',
-    SIGN_RELEASE: 'false',
     SKILLS_FATHER_GITHUB_CLIENT_ID: '',
     ...overrides,
   };
@@ -31,16 +30,14 @@ test('a release tag must match the configured repository, version and OAuth requ
   assert.match(preflight({ ...valid, GITHUB_REPOSITORY: 'example/fork' }).stderr, /release repository/);
 });
 
-test('only unsigned rehearsals can run without a public OAuth client ID', () => {
+test('a manual rehearsal needs no inputs or release credentials', () => {
+  assert.equal(workflow.on.workflow_dispatch, null);
   assert.equal(preflight({}).status, 0);
-  assert.match(preflight({ SIGN_RELEASE: 'true' }).stderr, /SKILLS_FATHER_GITHUB_CLIENT_ID/);
-  assert.equal(preflight({ SIGN_RELEASE: 'true', SKILLS_FATHER_GITHUB_CLIENT_ID: 'example_client_id' }).status, 0);
 });
 
 test('only a successful tag build can publish, with a token scoped to the upload step', () => {
   const { build, publish } = workflow.jobs;
   assert.deepEqual(workflow.on.push, { tags: ['v*'] });
-  assert.equal(workflow.on.workflow_dispatch.inputs.sign.default, false);
   assert.equal(workflow.permissions.contents, 'read');
   assert.equal(build.permissions?.contents ?? workflow.permissions.contents, 'read');
   assert.equal(publish.needs, 'build');
@@ -50,19 +47,36 @@ test('only a successful tag build can publish, with a token scoped to the upload
   assert.equal(upload.env.GH_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
 });
 
-test('only owner-initiated signed macOS builds can request the protected Apple environment', () => {
+test('both release paths use the same owner-only build without signing credentials', () => {
   const { build, publish } = workflow.jobs;
   assert.match(build.if, /github\.actor == github\.repository_owner/);
   assert.match(build.if, /github\.triggering_actor == github\.repository_owner/);
   assert.match(build.if, /github\.ref == 'refs\/heads\/main'/);
-  assert.equal(build.environment,
-    "${{ matrix.platform == 'mac' && (github.event_name == 'push' || inputs.sign) && 'macos-signing' || 'desktop-build' }}");
+  assert.ok(build.steps.some((step) => step.run?.includes('git merge-base --is-ancestor HEAD refs/remotes/origin/main')));
+  assert.equal(build.environment, undefined);
   assert.equal(publish.environment, undefined);
-  const signing = build.steps.filter((step) => /secrets\.(MAC_CSC_|APPLE_)/.test(JSON.stringify(step)));
-  assert.equal(signing.length, 1);
-  assert.equal(signing[0].if, "matrix.platform == 'mac'");
-  assert.ok(Object.values(signing[0].env).every((value) => value.includes("env.SIGN_RELEASE == 'true' && secrets.")));
-  assert.match(signing[0].run, /TeamIdentifier=\$APPLE_TEAM_ID/);
-  assert.match(signing[0].run, /xcrun stapler validate/);
-  assert.doesNotMatch(JSON.stringify([workflow.env, build.env, publish]), /secrets\.(MAC_CSC_|APPLE_)/);
+  assert.doesNotMatch(JSON.stringify([workflow.env, build]), /secrets\b|macos-signing|SIGN_RELEASE/);
+  assert.equal(build.env.CSC_IDENTITY_AUTO_DISCOVERY, 'false');
+  assert.equal(packaging.mac.identity, '-');
+  assert.equal(packaging.mac.notarize, false);
+  const mac = build.steps.find((step) => step.if === "matrix.platform == 'mac'");
+  assert.match(mac.run, /--mac dmg --universal --publish never/);
+  assert.match(mac.run, /Signature=adhoc/);
+  assert.match(mac.run, /codesign --verify --deep --strict --all-architectures/);
+  assert.match(mac.run, /hdiutil verify/);
+  const win = build.steps.find((step) => step.if === "matrix.platform == 'win'");
+  assert.match(win.run, /--win nsis --x64 --arm64 --publish never/);
+});
+
+test('the release links lead to both universal downloads and exclude Mac updater files', () => {
+  const { build, publish } = workflow.jobs;
+  const paths = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@')).with.path;
+  assert.deepEqual(paths.trim().split('\n'), [
+    'dist/*.dmg', 'dist/*.exe', 'dist/*.exe.blockmap', 'dist/latest.yml', 'dist/SHA256SUMS.${{ matrix.platform }}',
+  ]);
+  const script = publish.steps.find((step) => step.run?.includes('gh release create')).run;
+  assert.match(script, /releases\/download\/\$tag\/Skills-Father-\$\{tag#v\}/);
+  assert.match(script, /\$base-mac-universal\.dmg/);
+  assert.match(script, /\$base-win\.exe/);
+  assert.doesNotMatch(script, /latest-mac\.yml|\.zip/);
 });

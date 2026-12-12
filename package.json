@@ -14,7 +14,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "check": "node scripts/check-source-language.cjs && npm test && npm run build",
     "test": "node --test",
-    "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never -c.mac.identity=-",
+    "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never",
     "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never",
     "cli": "node skills/skills-father/scripts/skills-father.cjs"
   },
@@ -65,7 +65,9 @@
       }
     ],
     "mac": {
-      "category": "public.app-category.developer-tools"
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "notarize": false
     },
     "extraResources": [
       {

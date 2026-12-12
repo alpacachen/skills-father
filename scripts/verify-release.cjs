@@ -54,7 +54,10 @@ async function verifyAsset(directory, { url, size, sha512 }) {
   }
   assert.equal(index, sizes.length);
   assert.equal(hash.digest('base64'), sha512, `Unexpected checksum for ${url}.`);
-  return checksumLine(downloadHash, url) + checksumLine(createHash('sha256').update(mapBytes), url + '.blockmap');
+  return {
+    installer: checksumLine(downloadHash, url),
+    blockmap: checksumLine(createHash('sha256').update(mapBytes), url + '.blockmap'),
+  };
 }
 
 async function verify(directory, platform) {
@@ -66,15 +69,20 @@ async function verify(directory, platform) {
   assert.equal(metadata.version, version);
 
   // The first file is the fallback for clients without an architecture match.
-  const targets = mac ? ['mac-universal.zip', 'mac-universal.dmg'] : ['win.exe', 'win-x64.exe', 'win-arm64.exe'];
+  const targets = mac ? ['mac-universal.dmg'] : ['win.exe', 'win-x64.exe', 'win-arm64.exe'];
   const expected = targets.map((suffix) => `Skills-Father-${version}-${suffix}`);
   const names = metadata.files.map(({ url }) => url);
   assert.deepEqual([...names].sort(), [...expected].sort(), `Unexpected assets in ${manifest}.`);
   assert.equal(names[0], expected[0], 'The universal download must be first.');
   assert.equal(metadata.path, expected[0], 'Unexpected default update path.');
   assert.equal(metadata.sha512, metadata.files[0].sha512, 'Default update checksum does not match.');
-  let sums = checksumLine(createHash('sha256').update(manifestBytes), manifest);
-  for (const entry of metadata.files) sums += await verifyAsset(directory, entry);
+  // The Mac manifest and block map are build-time checks only. Mac users update via the DMG.
+  let sums = mac ? '' : checksumLine(createHash('sha256').update(manifestBytes), manifest);
+  for (const entry of metadata.files) {
+    const { installer, blockmap } = await verifyAsset(directory, entry);
+    sums += installer;
+    if (!mac) sums += blockmap;
+  }
   await fs.writeFile(path.join(directory, `SHA256SUMS.${platform}`), sums);
   console.log(`Verified ${manifest}, release assets and block maps for v${version}.`);
 }

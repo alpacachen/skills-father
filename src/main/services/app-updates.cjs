@@ -4,8 +4,9 @@ const semver = require('semver');
 const { parse } = require('yaml');
 const { latestRelease, repoPattern } = require('./integrations.cjs');
 
-function publishedRepository(packaged, platform, resourcesPath) {
-  if (!packaged || !['darwin', 'win32'].includes(platform)) return '';
+function nativeUpdateRepository(packaged, platform, resourcesPath) {
+  // An ad-hoc Mac signature cannot authenticate a new version to Squirrel.Mac.
+  if (!packaged || platform !== 'win32') return '';
   try {
     const feed = parse(readFileSync(path.join(resourcesPath, 'app-update.yml'), 'utf8'), { maxAliasCount: 0 });
     if (feed?.provider !== 'github' || feed.private || (feed.host && feed.host !== 'github.com')
@@ -125,4 +126,4 @@ function createAppUpdates({ current, repository, updater: native, onChange, open
   };
 }
 
-module.exports = { publishedRepository, createAppUpdates };
+module.exports = { nativeUpdateRepository, createAppUpdates };

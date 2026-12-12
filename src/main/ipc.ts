@@ -13,7 +13,7 @@ import { createCommands } from './services/commands.cjs';
 import { startCli } from './services/cli-server.cjs';
 import { createLibrary } from './services/library.cjs';
 import { githubClientId, releaseRepository } from './services/app-config.cjs';
-import { createAppUpdates, publishedRepository } from './services/app-updates.cjs';
+import { createAppUpdates, nativeUpdateRepository } from './services/app-updates.cjs';
 import { createGitHubBackup } from './services/github-backup.cjs';
 import { latestRelease } from './services/integrations.cjs';
 import { createGitHubNetwork } from './github-network';
@@ -44,7 +44,7 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
   const userData = app.getPath('userData');
   const libraryRoot = path.join(userData, 'library');
   const library = createLibrary(libraryRoot, { trashItem: (file) => shell.trashItem(file) });
-  const nativeUpdates = publishedRepository(app.isPackaged, process.platform, process.resourcesPath) === releaseRepository;
+  const nativeUpdates = nativeUpdateRepository(app.isPackaged, process.platform, process.resourcesPath) === releaseRepository;
   const github = createGitHubNetwork();
   const updates = createAppUpdates({
     findRelease: (repo, current) => latestRelease(repo, current, fetch, github.firstRedirect),

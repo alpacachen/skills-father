@@ -34,14 +34,18 @@ The [agent catalog](src/main/services/agents.cjs) includes 61 adapters. Of these
 
 ## Install
 
-Check [GitHub Releases](https://github.com/alpacachen/skills-father/releases) for installers. If a release is unavailable, [run the app locally](#development).
+Choose your operating system at the top of the latest [GitHub Release](https://github.com/alpacachen/skills-father/releases). The desktop app includes its runtime. If there is no release yet, [run it locally](#development).
 
-| Platform | File to choose |
+| Platform | Installation |
 | --- | --- |
-| macOS, Apple silicon or Intel | The universal `.dmg` |
-| Windows, x64 or ARM64 | The matching `win-x64.exe` or `win-arm64.exe`, or the combined `win.exe` |
+| macOS · Apple silicon and Intel | Open `mac-universal.dmg`, drag Skills Father to **Applications**, then open it there. |
+| Windows · x64 and ARM64 | Run the combined `win.exe` installer. The smaller `win-x64.exe` and `win-arm64.exe` installers are also available. |
 
-To check a download, compare its SHA-256 digest with `SHA256SUMS` in the same release. The app uses the ZIP, manifests and block maps for updates. Node.js is only needed for development and the optional CLI.
+**First launch on Mac.** The app has an ad-hoc signature and no Apple notarization. If macOS cannot verify the developer, confirm that you trust the download, then choose **System Settings → Privacy & Security → [Open Anyway](https://support.apple.com/102445)**. Stop if macOS reports malware or damage.
+
+**First launch on Windows.** The installer is unsigned. [SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may warn about an unknown publisher. Verify the source before proceeding. Some devices block unsigned apps.
+
+Compare the file's SHA-256 digest with `SHA256SUMS` in the same release to check the download. Leave system security protections enabled.
 
 ## Get started
 
@@ -51,7 +55,7 @@ To check a download, compare its SHA-256 digest with `SHA256SUMS` in the same re
 
 A working link means the skill is deployed. The agent icons distinguish a native catalog match from an unconfirmed result. A running conversation may still use a cached list.
 
-Official builds use the project's fixed GitHub Releases feed. Settings shows the installed version and update controls. GitHub sync is available in builds configured with the project's OAuth Client ID.
+Skills Father checks GitHub Releases for new versions. On Mac, **View update** opens the release page. Quit Skills Father and replace the copy in Applications with the latest build. On Windows, download and restart from Settings. Your library lives outside the application folder.
 
 ### Sync your library
 

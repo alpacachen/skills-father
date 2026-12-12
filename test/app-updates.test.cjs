@@ -4,19 +4,20 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { createAppUpdates, publishedRepository } = require('../src/main/services/app-updates.cjs');
+const { createAppUpdates, nativeUpdateRepository } = require('../src/main/services/app-updates.cjs');
 
-test('native updates accept only packaged HTTPS GitHub feeds', async (t) => {
+test('only packaged Windows builds use native updates from an HTTPS GitHub feed', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-father-feed-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const feed = path.join(dir, 'app-update.yml');
-  assert.equal(publishedRepository(true, 'win32', dir), '');
+  assert.equal(nativeUpdateRepository(true, 'win32', dir), '');
   await fs.writeFile(feed, 'provider: github\nowner: project-owner\nrepo: desktop\n');
-  assert.equal(publishedRepository(true, 'win32', dir), 'project-owner/desktop');
-  assert.equal(publishedRepository(true, 'darwin', dir), 'project-owner/desktop');
-  assert.equal(publishedRepository(false, 'darwin', dir), '');
+  assert.equal(nativeUpdateRepository(true, 'win32', dir), 'project-owner/desktop');
+  assert.equal(nativeUpdateRepository(true, 'darwin', dir), '');
+  assert.equal(nativeUpdateRepository(false, 'win32', dir), '');
+  assert.equal(nativeUpdateRepository(false, 'darwin', dir), '');
   await fs.appendFile(feed, 'host: example.test\n');
-  assert.equal(publishedRepository(true, 'darwin', dir), '');
+  assert.equal(nativeUpdateRepository(true, 'win32', dir), '');
 });
 
 test('native update checks share one request, download with progress and install on demand', async () => {
@@ -88,7 +89,7 @@ test('a missing native manifest uses the manual release page', async (t) => {
   assert.equal(service.status().action, 'release');
 });
 
-test('development checks use the same fixed repository and open its release page', async () => {
+test('macOS and development builds offer the release page without a native download or install', async () => {
   const urls = [];
   const service = createAppUpdates({ current: '0.1.1', repository: 'owner/project', onChange: () => {},
     openExternal: async (url) => urls.push(url),
@@ -98,6 +99,10 @@ test('development checks use the same fixed repository and open its release page
         url: 'https://github.com/owner/project/releases/tag/v0.2.0' };
     } });
   await service.check();
+  assert.equal(service.status().action, 'release');
+  await service.download();
+  service.install();
+  assert.equal(service.status().status, 'available');
   await service.openRelease();
   assert.deepEqual(urls, ['https://github.com/owner/project/releases/tag/v0.2.0']);
 });

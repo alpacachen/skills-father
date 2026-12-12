@@ -17,4 +17,4 @@
 ## Remaining review areas
 
 - **Medium · Library commands share one transaction owner.** [library.cjs](../src/main/services/library.cjs) coordinates deploy, adopt, update, remove and restore. Keep serialization at that boundary. When extracting more logic, separate pure deployment planning from filesystem execution first, then protect recovery and failure behavior with the existing fixture tests.
-- **Release verification.** Tests exercise sync against a temporary Git remote and simulated GitHub responses. A real GitHub authorization and an update between two signed production releases remain separate acceptance checks.
+- **Release verification.** Tests exercise sync against a temporary Git remote and simulated GitHub responses. Real GitHub authorization, a Mac app replacement and an in-app Windows upgrade from a previous release remain separate acceptance checks.

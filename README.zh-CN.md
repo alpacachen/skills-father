@@ -31,14 +31,18 @@
 
 ## 下载安装
 
-在 [GitHub Releases](https://github.com/alpacachen/skills-father/releases) 查看安装包。如果暂时没有发布版本，可以[从源码启动](#本地开发)。
+打开 [GitHub Releases](https://github.com/alpacachen/skills-father/releases)，在最新版本顶部选择系统即可，无需另装 Node.js。如果暂时还没有版本，可以[从源码启动](#本地开发)。
 
-| 系统 | 选择安装包 |
+| 系统 | 安装方法 |
 | --- | --- |
-| macOS，Apple 芯片和 Intel | 通用版 `.dmg` |
-| Windows，x64 和 ARM64 | 对应架构的 `win-x64.exe` 或 `win-arm64.exe`，不确定时选择合并版 `win.exe` |
+| macOS，Apple 芯片和 Intel | 打开以 `mac-universal.dmg` 结尾的文件，把 Skills Father 拖进「应用程序」，再从那里打开。 |
+| Windows，x64 和 ARM64 | 运行以 `win.exe` 结尾的通用安装包。知道芯片型号时，也可以选择体积较小的 `win-x64.exe` 或 `win-arm64.exe`。 |
 
-可将下载文件的 SHA-256 与同一版本的 `SHA256SUMS` 核对。ZIP、更新清单和分块校验文件用于应用更新。安装桌面版无需另装 Node.js，开发或使用命令行时才需要。
+**Mac 首次打开**　应用使用临时签名，未经过 Apple 公证。如果系统提示无法验证开发者，确认下载来源可信后，前往「系统设置 → 隐私与安全性 → [仍要打开](https://support.apple.com/zh-cn/102445)」。如果系统报告恶意软件或文件损坏，请停止安装。
+
+**Windows 首次安装**　安装包未签名，[SmartScreen](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation) 可能提示未知发布者。请先确认来源可信。部分设备的安全策略可能禁止运行。
+
+可用同一版本的 `SHA256SUMS` 核对文件的 SHA-256。请保持系统安全防护开启。
 
 ## 快速开始
 
@@ -48,7 +52,7 @@
 
 链接已创建只能说明部署成功。点击卡片上的 Agent 图标，可以查看哪些 Agent 的原生清单已识别该技能。已打开的会话有时还会使用缓存。
 
-正式安装版使用项目固定的 GitHub Releases 地址检查更新。设置页提供检查、下载和重启安装操作。发行版已预先配置 GitHub 同步。
+有新版本时，Mac 用户点击「查看更新」前往发布页下载，退出应用后替换「应用程序」中的旧版本。Windows 用户可在设置页下载更新并重启安装。技能库单独存放，替换应用时会保留。
 
 ### 同步技能库
 

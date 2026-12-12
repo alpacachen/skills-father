@@ -15,7 +15,7 @@ async function build(t, mac) {
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const manifest = path.join(dir, mac ? 'latest-mac.yml' : 'latest.yml');
   const files = [];
-  const targets = mac ? ['mac-universal.zip', 'mac-universal.dmg'] : ['win.exe', 'win-x64.exe', 'win-arm64.exe'];
+  const targets = mac ? ['mac-universal.dmg'] : ['win.exe', 'win-x64.exe', 'win-arm64.exe'];
   for (const target of targets) {
     const url = `Skills-Father-${version}-${target}`;
     const chunks = [Buffer.alloc(70000, files.length), Buffer.from(target)];
@@ -52,20 +52,21 @@ test('the macOS feed rejects missing or stale block maps and checks the full dig
   const { files, write, dir } = await build(t, true);
   const check = () => verify(dir, 'mac');
   await check();
-  await write({ files: [files[0], { ...files[1], sha512: files[0].sha512 }] });
+  const sha512 = createHash('sha512').update('a different installer').digest('base64');
+  await write({ sha512, files: [{ ...files[0], sha512 }] });
   await assert.rejects(check, /Unexpected checksum/);
   await write();
-  const asset = path.join(dir, files[1].url);
-  await fs.writeFile(asset, Buffer.alloc(files[1].size));
+  const asset = path.join(dir, files[0].url);
+  await fs.writeFile(asset, Buffer.alloc(files[0].size));
   await assert.rejects(check, /Mismatched block/);
   await fs.unlink(asset + '.blockmap');
   await assert.rejects(check, /blockmap/);
 });
 
-test('publication checksums cover the exact bytes of both update feeds, installers and block maps', async (t) => {
+test('publication checksums cover the DMG and all Windows update files', async (t) => {
   for (const platform of ['mac', 'win']) {
     const { dir } = await build(t, platform === 'mac');
-    const names = await fs.readdir(dir);
+    const names = platform === 'mac' ? [`Skills-Father-${version}-mac-universal.dmg`] : await fs.readdir(dir);
     await verify(dir, platform);
     const expected = await Promise.all(names.map(async (name) => {
       const digest = createHash('sha256').update(await fs.readFile(path.join(dir, name))).digest('hex');
