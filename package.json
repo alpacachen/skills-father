@@ -19,7 +19,7 @@
     "cli": "node skills/skills-father/scripts/skills-father.cjs"
   },
   "dependencies": {
-    "diff": "8.0.4",
+    "diff": "9.0.0",
     "electron-updater": "6.8.12",
     "ipaddr.js": "2.5.0",
     "isomorphic-git": "1.45.7",
