@@ -107,4 +107,11 @@ function sharedSkillRoots(context) {
 const supportsPresetAgent = (id) => Boolean(byId.get(id)?.root);
 const allowsFlatSkills = (id) => byId.get(id)?.flat === true;
 
-module.exports = { agents, allowsFlatSkills, deploymentRoot, diskRoots, sharedSkillRoots, supportsPresetAgent };
+// An enabled preset can have zero members. An empty agent record, on the
+// other hand, is left behind by older clients after the last toggle.
+function configuredAgents(presets) {
+  return agents.filter(({ id, root }) => root && Object.keys(presets[id] || {}).length)
+    .map(({ id, name }) => ({ id, name }));
+}
+
+module.exports = { agents, allowsFlatSkills, configuredAgents, deploymentRoot, diskRoots, sharedSkillRoots, supportsPresetAgent };

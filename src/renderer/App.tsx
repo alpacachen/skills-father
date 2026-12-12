@@ -1,7 +1,8 @@
 import { CloudSync, Compass, Library as LibraryIcon, Moon, Settings as SettingsIcon, Sun, Terminal } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import appIcon from '../../build/icon.png';
 import { AgentMark } from './AgentMark';
+import { agentList, needsSyncAttention } from './agentList.mjs';
 import { UpdateBanner, useAppUpdate } from './AppUpdate';
 import { BackupPanel } from './BackupPanel';
 import { useLanguage } from './i18n';
@@ -12,14 +13,14 @@ import { errorMessage } from './notices';
 import { useSubscriptions } from './subscriptions';
 import { useTheme } from './theme';
 import { Button, Status, EmptyState } from './ui';
-import type { Agent, Library, MarketSource, SkillUpdate } from '../shared/types';
+import type { Agent, BackupStatus, Library, MarketSource, SkillUpdate } from '../shared/types';
 import { AgentPanel } from './AgentPanel';
 import { MarketPanel } from './MarketPanel';
 
 export function App() {
   const { t } = useLanguage();
   const { resolved, setTheme } = useTheme();
-  const [agents, setAgents] = useState<Agent[]>([]);
+  const [detected, setDetected] = useState<Agent[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [page, setPage] = useState<'agent' | 'market' | 'library' | 'sync'>('agent');
   const [library, setLibrary] = useState<Library | null>(null);
@@ -28,7 +29,7 @@ export function App() {
   const [scanning, setScanning] = useState(true);
   const [scanFailed, setScanFailed] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [syncAttention, setSyncAttention] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<BackupStatus | null>(null);
   const subscriptions = useSubscriptions();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const update = useAppUpdate();
@@ -41,15 +42,10 @@ export function App() {
   const updateRequest = useRef(0);
   const availableUpdates = skillUpdates.filter((update) => update.status === 'available').length;
   const content = useRef<HTMLElement>(null);
-  const agent = agents.find(({ id }) => id === selected);
+  const agents = useMemo(() => agentList(detected, library), [detected, library]);
+  const agent = agents.find(({ id }) => id === selected) ?? agents[0];
+  const syncAttention = needsSyncAttention(syncStatus, agents, library);
   const scanInProgress = useRef(false);
-
-  useEffect(() => {
-    let requested = true;
-    const off = window.skillsFather.onSyncAttention((value) => { requested = false; setSyncAttention(value); });
-    void window.skillsFather.syncAttention().then((value) => { if (requested) setSyncAttention(value); }, () => {});
-    return () => { requested = false; off(); };
-  }, []);
 
   const scan = useCallback(async () => {
     if (scanInProgress.current) return;
@@ -58,8 +54,7 @@ export function App() {
     setScanFailed(false);
     try {
       const found = await window.skillsFather.detect();
-      setAgents(found);
-      setSelected((last) => found.some(({ id }) => id === last) ? last : found[0]?.id ?? null);
+      setDetected(found);
     } catch {
       setScanFailed(true);
     } finally {
@@ -67,6 +62,22 @@ export function App() {
       setScanning(false);
     }
   }, []);
+
+  useEffect(() => {
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      void window.skillsFather.backupStatus().then((value) => {
+        if (request === revision) setSyncStatus(value);
+      }, () => {});
+    };
+    const off = window.skillsFather.onSyncStatusChanged(() => {
+      refresh();
+      void scan();
+    });
+    refresh();
+    return () => { revision++; off(); };
+  }, [scan]);
 
   useEffect(() => {
     void scan();
@@ -143,7 +154,27 @@ export function App() {
     localStorage.setItem('market-source', value);
     setSource(value);
   }
-  useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [page, page === 'agent' ? selected : null]);
+  useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [page, page === 'agent' ? agent?.id : null]);
+
+  function agentNavigation(entries: Agent[], label: string) {
+    if (!entries.length) return null;
+    return (
+      <nav className="rail__group rail-agents" aria-label={label}>
+        {entries.map((entry) => {
+          const missing = entry.location === null;
+          const title = missing ? `${entry.name} · ${t('Not detected on this device')}` : entry.name;
+          return (
+            <button type="button" className="nav-row" key={entry.id} aria-current={page === 'agent' && entry.id === agent?.id ? 'page' : undefined}
+              data-unavailable={missing || undefined} aria-label={title} title={title}
+              onClick={() => { setSelected(entry.id); setPage('agent'); }}>
+              <AgentMark id={entry.id} /><span className="nav-row__label">{entry.name}</span>
+              {missing && <span className="nav-row__status">{t('Not detected')}</span>}
+            </button>
+          );
+        })}
+      </nav>
+    );
+  }
 
   return (
     <div className="app-shell" data-platform={platform}>
@@ -171,13 +202,8 @@ export function App() {
             </button>
           </nav>
 
-          <nav className="rail__group rail-agents" aria-label={t('Local agents')}>
-            {agents.map((entry) => (
-              <button type="button" className="nav-row" key={entry.id} aria-current={page === 'agent' && entry.id === selected ? 'page' : undefined} aria-label={entry.name} title={entry.name} onClick={() => { setSelected(entry.id); setPage('agent'); }}>
-                <AgentMark id={entry.id} /><span className="nav-row__label">{entry.name}</span>
-              </button>
-            ))}
-          </nav>
+          {agentNavigation(agents.filter((entry) => entry.location !== null), t('Local agents'))}
+          {agentNavigation(agents.filter((entry) => entry.location === null), t('Not detected on this device'))}
         </div>
 
         <div className="rail__foot">
@@ -217,7 +243,7 @@ export function App() {
                 <Button size="sm" onClick={scan}>{t('Retry')}</Button>
               </div>
             )}
-            {page === 'agent' && agent && <AgentPanel key={agent.id} agent={agent} revision={revision} library={library} onSaved={librarySaved} />}
+            {page === 'agent' && agent && <AgentPanel key={agent.id + ':' + agent.location} agent={agent} revision={revision} library={library} onSaved={librarySaved} />}
             {page === 'agent' && !agent && !scanFailed && (
               <section aria-label={t('Local agents')}>
                 <EmptyState icon={<Terminal size={20} aria-hidden="true" />} title={t(scanning ? 'Scanning for agents…' : 'No coding agents detected.')}>

@@ -37,7 +37,7 @@ function updateMembers(before, next, skills, affected = new Set()) {
         if (ids.has(skill.id) === wanted) continue;
         if (wanted) ids.add(skill.id);
         else ids.delete(skill.id);
-        // Presets restored for an unavailable agent remain pending.
+        // A synced selection alone does not authorize a local deployment.
         if (Object.hasOwn(before.links, agent)) affected.add(agent);
       }
       groups[tag] = [...ids];
@@ -107,10 +107,34 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
     const rows = [];
     let roots;
     next.links = { ...before.links };
+    const suspended = new Set(before.suspended);
+    const registered = new Set(next.skills.map(({ id }) => id));
     for (const agent of affected) {
       const destination = deploymentRoot(agent, context);
       if (!destination) throw new Error('This agent doesn’t support presets yet.');
       const previous = before.links[agent] || {};
+      const available = options.detected ? detected.includes(agent) : !suspended.has(agent);
+      if (!available) {
+        // Keep previously owned links until the agent returns. Only retire
+        // links to skills being deleted from the library itself.
+        if (Object.hasOwn(before.links, agent)) {
+          suspended.add(agent);
+          const retained = { ...previous };
+          for (const skill of before.skills) {
+            const file = previous[skill.id];
+            if (!file || registered.has(skill.id)) continue;
+            const target = skillPath(skill);
+            if (await ownsLink(file, target, await getStat(file))) {
+              operations.push({ file, target, create: false });
+              rows.push(describe(agent, skill, 'remove', file));
+            }
+            delete retained[skill.id];
+          }
+          next.links[agent] = retained;
+        }
+        continue;
+      }
+      suspended.delete(agent);
       const desired = new Set(Object.values(next.presets[agent] || {}).flat());
       let blocked = false;
       if (desired.size) {
@@ -175,16 +199,20 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
       }
       next.links[agent] = updated;
     }
+    if (suspended.size) next.suspended = [...suspended];
+    else delete next.suspended;
     for (const [agent, groups] of Object.entries(next.presets)) {
-      if (affected.has(agent) || Object.hasOwn(before.links, agent)) continue;
+      if (Object.hasOwn(next.links, agent)) continue;
       const waiting = new Set(Object.values(groups).flat());
       for (const skill of next.skills) {
-        if (focus.has(skill.id) && waiting.has(skill.id)) rows.push(describe(agent, skill, 'pending', ''));
+        if (focus.has(skill.id) && waiting.has(skill.id)) {
+          rows.push(describe(agent, skill, detected.includes(agent) ? 'pending' : 'unavailable', ''));
+        }
       }
     }
     const changes = await observers(rows, detected, context);
     const conflict = changes.find(({ action }) => action === 'blocked')?.reason;
-    const stamp = fingerprint([before.tags, before.presets, before.links, next.presets,
+    const stamp = fingerprint([before.tags, before.presets, before.links, next.presets, [...affected].filter((id) => detected.includes(id)),
       next.skills.map(({ id, tags, name }) => [id, tags, name]), changes]);
     return { operations, conflict, impact: { changes, blocked: !!conflict, stamp } };
   }
@@ -199,17 +227,22 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
         const presets = Object.keys(state.presets[agent] || {}).filter((tag) => state.presets[agent][tag].includes(skill.id));
         const file = state.links[agent]?.[skill.id];
         if (!presets.length && !file) continue;
+        if (!file && !detected.includes(agent)) {
+          rows.push(describe(agent, skill, 'unavailable', '', { presets }));
+          continue;
+        }
         const dir = deploymentRoot(agent, context);
         const current = dir && path.join(dir, skill.name);
         let action = 'pending';
         if (file) {
           const linked = valid && await ownsLink(file, target, await getStat(file).catch(() => null)).catch(() => false);
-          action = !linked ? 'missing' : !current || path.relative(current, file) ? 'previous' : 'linked';
+          action = !linked ? (detected.includes(agent) ? 'missing' : 'unavailable')
+            : !current || path.relative(current, file) ? 'previous' : 'linked';
         } else if (skill.localSource && current &&
             await originalPlacement(agent, current, await getStat(current), skill.localSource)) {
           action = 'original';
         }
-        rows.push(describe(agent, skill, action, file || current || '', { presets }));
+        rows.push(describe(agent, skill, action, action === 'unavailable' ? '' : file || current || '', { presets }));
       }
     }
     return observers(rows, detected, context);

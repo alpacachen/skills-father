@@ -9,7 +9,7 @@ import type { Agent, Impact, Library, LibrarySkill, Placement } from '../shared/
 
 const actions = {
   add: 'Add link', remove: 'Remove link', keep: 'Keep link', blocked: 'Blocked', linked: 'Linked',
-  pending: 'Pending', missing: 'Link missing or changed', previous: 'Previous folder',
+  pending: 'Pending', unavailable: 'Not detected on this device', missing: 'Link missing or changed', previous: 'Previous folder',
   unmanaged: 'Keep external file', original: 'Local copy',
 } as const;
 

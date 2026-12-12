@@ -1,6 +1,7 @@
 import { ArrowUpRight, FolderOpen, GitFork, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { BackupStatus, Library } from '../shared/types';
+import type { Agent, BackupStatus, Library } from '../shared/types';
+import { pendingAgents } from './agentList.mjs';
 import { useLanguage } from './i18n';
 import { errorMessage, localizeNotice } from './notices';
 import { SyncApproval, SyncHistory } from './SyncReview';
@@ -16,7 +17,7 @@ const backupActions = {
 type Action = 'authorizing' | 'syncing' | 'busy';
 
 export function BackupPanel({ library, agents }: {
-  library: Library | null; agents: { id: string; name: string }[];
+  library: Library | null; agents: Agent[];
 }) {
   const { t, language, skillCount } = useLanguage();
   const [status, setStatus] = useState<BackupStatus | null>(null);
@@ -68,8 +69,7 @@ export function BackupPanel({ library, agents }: {
   const canConnect = !!status?.configured && (!status.login || status.reauthorizationRequired) && !status.device;
   const notice = error || status?.notice?.text;
   const noticeTone = error || status?.notice?.kind === 'error' ? 'error' : 'success';
-  const pending = status?.pendingAgents.filter((agent) => Object.values(library?.presets[agent] || {})
-    .some((members) => members.some((id) => !library?.deployed[agent]?.includes(id)))) ?? [];
+  const pending = pendingAgents(status, agents, library);
 
   return (
     <section className="backup-page" aria-labelledby="sync-title">
@@ -153,7 +153,7 @@ export function BackupPanel({ library, agents }: {
       {!blocked && !!pending.length && (
         <p className="backup-note" data-tone="warn">
           {t('Presets are pending for {agents}. Review them on the agent pages.', {
-            agents: new Intl.ListFormat(language).format(pending.map((id) => agents.find((entry) => entry.id === id)?.name || ({ codex: 'Codex', opencode: 'OpenCode' })[id] || id)),
+            agents: new Intl.ListFormat(language).format(pending.map(({ name }) => name)),
           })}
         </p>
       )}

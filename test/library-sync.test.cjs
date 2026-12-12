@@ -8,6 +8,8 @@ const { createLibrary } = require('../src/main/services/library.cjs');
 const { syncLibrary } = require('../src/main/services/library-sync.cjs');
 const { legacyArchive } = require('./helpers/legacy.cjs');
 const { gitServer } = require('./helpers/git.cjs');
+const { writeSkill } = require('./helpers/workspace.cjs');
+const { readCatalog, groupSkills } = require('../src/main/services/catalog.cjs');
 
 const source = { provider: 'skills-sh', repo: 'sample/tools', skill: 'example-tool' };
 
@@ -187,6 +189,80 @@ test('a remote reinstall can reuse the same owned link under a new library id', 
   assert.deepEqual((await second.library.appliedSkills('codex')).map(({ id }) => id), [replacement.id]);
   await second.library.applyPreset('codex', 'review', false);
   await assert.rejects(fs.lstat(path.join(second.home, '.codex/skills', replacement.name)), { code: 'ENOENT' });
+});
+
+test('a second device edits synced presets without local installs or copying unmanaged OpenCode skills', async (t) => {
+  const { first, second, seed, git } = await setup(t);
+  await seed({ guide: 'Keep' });
+  const all = { installedAgents: async () => ['opencode', 'codex', 'minimax'] };
+  const partial = { installedAgents: async () => ['opencode'] };
+  const local = (device, name) => writeSkill(path.join(device.home, '.config/opencode/skills', name), name);
+  await local(first, 'only-on-a');
+  await local(second, 'only-on-b');
+  const { skills: [active] } = await first.library.install(source, 'review');
+  const { skills: [, other] } = await first.library.install({ ...source, skill: 'another-tool' }, 'design');
+  for (const agent of await all.installedAgents()) await first.library.applyPreset(agent, 'review', true);
+  await first.sync(all);
+  const incoming = await second.sync(partial);
+  assert.deepEqual(incoming.skipped, []);
+  const state = await second.library.list();
+  assert.deepEqual(state.configuredAgents.map(({ id }) => id).sort(), ['codex', 'minimax', 'opencode']);
+  assert.deepEqual(state.deployed, { opencode: [active.id] });
+  const rows = await second.library.usage([{ id: 'opencode' }]);
+  assert.deepEqual(rows.filter((row) => row.action === 'unavailable').map((row) => row.agent).sort(), ['codex', 'minimax']);
+  assert(!rows.some((row) => row.action === 'pending'));
+  const context = { home: second.home, env: {}, platform: process.platform };
+  const catalog = await groupSkills(await readCatalog({ id: 'opencode' }, context), await second.library.appliedSkills('opencode'));
+  assert.deepEqual(catalog.skills.map(({ name }) => name), ['only-on-b']);
+  assert.deepEqual(catalog.presetSkills.map(({ id }) => id), [active.id]);
+  const toggle = async (agent, tag, enabled) => {
+    const change = { kind: 'preset', agent, tag, enabled };
+    const detected = await partial.installedAgents();
+    const preview = await second.library.previewChange(change, detected);
+    assert(!preview.changes.some(({ action }) => ['add', 'remove', 'blocked'].includes(action)));
+    return second.library.commitChange(change, detected, preview.stamp);
+  };
+  await toggle('codex', 'design', true);
+  await toggle('codex', 'review', false);
+  const updated = await toggle('minimax', 'review', false);
+  assert.deepEqual(updated.presets.codex, { design: [other.id] });
+  assert(!updated.configuredAgents.some(({ id }) => id === 'minimax'));
+  const outgoing = await second.sync(partial);
+  assert.deepEqual(outgoing.skipped, []);
+  for (const dir of ['.codex', '.minimax']) await assert.rejects(fs.stat(path.join(second.home, dir)), { code: 'ENOENT' });
+  assert.doesNotMatch(git('ls-tree', '-r', '--name-only', 'HEAD').toString(), /only-on-/);
+  assert.doesNotMatch(git('show', 'HEAD:.skills-father.yml').toString(), /only-on-|configuredAgents|suspended/);
+  await first.sync(all);
+  assert.deepEqual((await first.library.appliedSkills('codex')).map(({ id }) => id), [other.id]);
+  assert.deepEqual(await first.library.appliedSkills('minimax'), []);
+  const detected = await second.sync(all);
+  assert.equal(detected.commit, outgoing.commit);
+  assert.equal(detected.changed, true);
+  assert.deepEqual((await second.library.appliedSkills('codex')).map(({ id }) => id), [other.id]);
+  await assert.rejects(fs.stat(path.join(second.home, '.minimax')), { code: 'ENOENT' });
+});
+
+test('a previously installed agent resumes only on detection, including when no new commit arrives', async (t) => {
+  const { first, second, seed } = await setup(t);
+  await seed({ guide: 'Keep' });
+  await first.library.install(source, 'review');
+  await first.library.applyPreset('codex', 'review', true);
+  await first.sync();
+  await second.sync();
+  const dir = path.join(second.home, '.codex');
+  await fs.rm(dir, { recursive: true });
+  const absent = { installedAgents: async () => [] };
+  await second.sync(absent);
+  await first.library.install({ ...source, skill: 'added-later' }, 'review');
+  await first.sync();
+  const waiting = await second.sync(absent);
+  assert.deepEqual(waiting.skipped, []);
+  await assert.rejects(fs.stat(dir), { code: 'ENOENT' });
+  const resumed = await second.sync();
+  assert.equal(resumed.commit, waiting.commit);
+  assert.equal(resumed.changed, true);
+  assert.equal((await second.library.appliedSkills('codex')).length, 2);
+  assert.equal((await second.sync()).changed, false);
 });
 
 test('retrying a pending deployment notifies the renderer even if the Git tree is unchanged', async (t) => {

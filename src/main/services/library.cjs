@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { copyLocalSkill, downloadSkill, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, skillPresentation, sourceKey } = require('./skill-package.cjs');
 const { localSkillRoot, localSkillTrashTarget, machineContext, scanSkills } = require('./inventory.cjs');
 const { createDeployments, verifyUsage, updateMembers, setPreset, getStat, physicalRoot, includesPath, fingerprint } = require('./deployment.cjs');
-const { allowsFlatSkills, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
+const { allowsFlatSkills, configuredAgents, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
 const { namedPath, legacyPath, migrateLayout } = require('./library-layout.cjs');
 const { readJson, writeJson } = require('./json-store.cjs');
 const { createUpstreamLookup, readSkillFiles } = require('./skill-updates.cjs');
@@ -32,13 +32,14 @@ function keepPrimaryLabels(state) {
  * @param {string} root
  * @param {{
  *   context?: ReturnType<typeof machineContext>,
+ *   detectedAgents?: () => string[],
  *   request?: typeof fetch,
  *   fetchSkill?: typeof downloadSkill,
  *   makeLookup?: typeof createUpstreamLookup,
  *   trashItem?: (file: string) => Promise<void>
  * }} [options]
  */
-function createLibrary(root, { context = machineContext(), request, fetchSkill = downloadSkill, makeLookup = createUpstreamLookup, trashItem } = {}) {
+function createLibrary(root, { context = machineContext(), detectedAgents, request, fetchSkill = downloadSkill, makeLookup = createUpstreamLookup, trashItem } = {}) {
   const index = path.join(root, 'library.json');
   const canonicalRoot = path.join(root, 'skills');
   const removalJournal = path.join(root, '.pending-skill-removal.json');
@@ -99,7 +100,7 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
       const destination = deploymentRoot(agent, context);
       return [agent, Object.keys(entries).filter((id) => destination && !path.relative(destination, path.dirname(entries[id])))];
     }));
-    return { tags: state.tags, skills, presets: state.presets, deployed };
+    return { tags: state.tags, skills, presets: state.presets, configuredAgents: configuredAgents(state.presets), deployed };
   }
 
   function requireTag(state, id) {
@@ -261,9 +262,9 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
 
   const deployments = createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasManifest, originalPlacement });
 
-  async function sync(before, next, agents, adoption) {
+  async function sync(before, next, agents, { adoption, detected = detectedAgents?.() } = {}) {
     const replacing = new Set(adoption ? [adoption.original] : []);
-    const plan = await deployments.plan(before, next, agents, { replacing });
+    const plan = await deployments.plan(before, next, agents, { replacing, detected });
     return commitLinks(before, next, plan, adoption);
   }
 
@@ -393,7 +394,7 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
 
   async function syncMembership(before, next, skill, adoption) {
     const affected = updateMembers(before, next, [skill], new Set(adoption ? [adoption.agent] : []));
-    await sync(before, next, affected, adoption);
+    await sync(before, next, affected, { adoption });
   }
 
   async function changePlan(change, detected) {
@@ -415,6 +416,9 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
     } else if (change?.kind === 'preset') {
       const { agent, tag, enabled } = change;
       if (!deploymentRoot(agent, context) || typeof enabled !== 'boolean') throw new Error('This agent doesn’t support presets yet.');
+      if (!detected.includes(agent) && !Object.keys(before.presets[agent] || {}).length) {
+        throw new Error('Scan for local agents first.');
+      }
       if (!before.tags.some((entry) => entry.id === tag)) throw new Error('This preset could not be found.');
       setPreset(next, agent, tag, enabled);
       affected.add(agent);
@@ -439,27 +443,37 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
       if (local?.sourceHint && skill.key === local.key) skill.sourceHint = local.sourceHint;
     }
     // Existing deployments are one transaction, including remote removals.
-    // A collision on a new machine leaves that agent pending without taking ownership.
-    if (before.syncedCatalog !== syncedCatalog) {
-      await sync(before, next, new Set(Object.keys(before.links)));
-    } else next.links = before.links;
+    // Preserve ownership across an uninstall, even when the Git tree stays the same.
+    const previous = Object.keys(before.links);
+    const suspended = new Set(before.suspended);
+    const availabilityChanged = previous.filter((id) => {
+      const wasInstalled = !suspended.has(id);
+      return wasInstalled !== installedAgents.includes(id);
+    });
+    const catalogChanged = before.syncedCatalog !== syncedCatalog;
+    if (catalogChanged || availabilityChanged.length) {
+      const affected = catalogChanged ? previous : availabilityChanged;
+      await sync(before, next, new Set(affected), { detected: installedAgents });
+    } else {
+      next.links = before.links;
+      next.suspended = before.suspended;
+    }
     const skipped = [];
     let current = next;
-    let deploymentChanged = false;
+    let deploymentChanged = !!availabilityChanged.length;
     for (const [agent, groups] of Object.entries(next.presets)) {
       // An enabled preset with zero members still needs a local deployment
       // record so that the very next install joins the agent immediately.
-      if (Object.hasOwn(before.links, agent) || !Object.keys(groups).length) continue;
-      if (installedAgents.includes(agent)) {
-        const deployed = structuredClone(current);
-        try {
-          await sync(current, deployed, new Set([agent]));
-          current = deployed;
-          deploymentChanged = true;
-          continue;
-        } catch { /* Retry on the next sync after the local collision is resolved. */ }
+      if (!installedAgents.includes(agent) || Object.hasOwn(before.links, agent) || !Object.keys(groups).length) continue;
+      const deployed = structuredClone(current);
+      try {
+        await sync(current, deployed, new Set([agent]), { detected: installedAgents });
+        current = deployed;
+        deploymentChanged = true;
+      } catch {
+        // Retry a local collision on the next sync without claiming the user's files.
+        if (Object.values(groups).some((members) => members.length)) skipped.push(agent);
       }
-      if (Object.values(groups).some((members) => members.length)) skipped.push(agent);
     }
     return { count: next.skills.length, skipped, deploymentChanged };
   }
@@ -604,8 +618,8 @@ function createLibrary(root, { context = machineContext(), request, fetchSkill =
       await sync(before, next, new Set(Object.keys(before.links)));
       return publicState(next);
     }),
-    editSkillTag: (id, tag) => serialize(() => commitChange({ kind: 'move', ids: [id], tag }, [])),
-    applyPreset: (agent, tag, enabled) => serialize(() => commitChange({ kind: 'preset', agent, tag, enabled }, [])),
+    editSkillTag: (id, tag) => serialize(() => commitChange({ kind: 'move', ids: [id], tag }, detectedAgents?.())),
+    applyPreset: (agent, tag, enabled) => serialize(() => commitChange({ kind: 'preset', agent, tag, enabled }, detectedAgents?.() ?? [agent])),
     previewChange: (change, detected = []) => serialize(async () => (await changePlan(change, detected)).plan.impact),
     commitChange: (change, detected, stamp) => serialize(() => commitChange(change, detected, stamp)),
     usage: async (detected, id) => {

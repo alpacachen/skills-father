@@ -129,6 +129,34 @@
   white-space: nowrap;
 }
 
+.nav-row[data-unavailable]:not([aria-current]):not(:hover) {
+  color: var(--text-muted);
+}
+
+.nav-row[data-unavailable] .agent-mark {
+  filter: grayscale(1);
+  opacity: 0.75;
+}
+
+@media (min-width: 821px) {
+  .nav-row[data-unavailable] {
+    display: grid;
+    grid-template-columns: 19px minmax(0, 1fr);
+    row-gap: 0;
+    padding-block: 6px;
+  }
+
+  .nav-row[data-unavailable] .agent-mark {
+    grid-row: span 2;
+  }
+}
+
+.nav-row__status {
+  font-size: var(--type-caption);
+  font-weight: 400;
+  opacity: 0.85;
+}
+
 .nav-badge {
   margin-left: auto;
   min-width: 20px;

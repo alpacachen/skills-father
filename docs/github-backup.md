@@ -61,9 +61,15 @@ After the first successful sync the application checks for changes every five mi
 
 1. Fetch outside the library mutation queue. Check the configured origin, the branch and the Git index.
 2. Under the library lock, compare the worktree and upstream files against their common ancestor by Git object ID and file mode. File additions, changes and deletions on distinct paths merge automatically.
-3. Apply incoming files, reconcile preset links, and record a local commit or fast-forward. An unavailable agent or a conflicting unmanaged file on a new device leaves that deployment pending.
+3. Apply incoming files, reconcile preset links, and record a local commit or fast-forward. A conflicting unmanaged file on a newly detected agent leaves that deployment pending.
 4. Notify the UI of committed local changes, including a deployment that succeeded on retry with no Git changes. A failed upload does not undo this local restore.
 5. Push only when required. A changed remote tip aborts the push. A failed upload leaves the local commit available for retry.
+
+### Devices with different agents
+
+The sidebar combines local detection with each agent that has at least one enabled preset. An enabled preset can be empty. An agent with no enabled presets appears only on machines that detect it. The desktop can edit existing selections for an undetected agent. Its page reads library members only. Local agent directories stay outside the Git worktree.
+
+Only detected agents receive new links. For previously deployed agents, the local index remembers suspended deployments and retains link ownership until the agent returns. Deleting a library skill still retires its owned links. A later sync reconciles returning agents even if the Git commit is unchanged. Only failed local deployments need attention. The sidebar and sync page recheck any warnings saved by older versions against current detection and membership.
 
 ## Conflicts and recovery
 

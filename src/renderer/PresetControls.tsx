@@ -232,7 +232,8 @@ export function PresetPanel({ state, agent, onSaved, deployed }: {
       const next = await window.skillsFather.commitChange(change, impact.stamp);
       onSaved(next);
       setReview(null);
-      if (!reverting && toggled) {
+      const stillListed = agent.location !== null || Object.keys(next.presets[agent.id] || {}).length > 0;
+      if (!reverting && toggled && stillListed) {
         const reverse = { ...change, enabled: !change.enabled };
         const preview = await window.skillsFather.previewChange(reverse).catch(() => null);
         if (preview && !preview.blocked) setUndo({ change: reverse, impact: preview });

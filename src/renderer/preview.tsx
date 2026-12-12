@@ -67,6 +67,7 @@ const library: Library = {
     { id: 's4', key: 'skillhub:@example/table-insights', name: 'table-insights', description: 'Market data terminal.', tags: ['research'], publisher: '@example/table-insights' },
   ],
   presets: { codex: { design: ['s3'] }, opencode: {} },
+  configuredAgents: [{ id: 'codex', name: 'Codex' }],
   deployed: { codex: ['s3'], opencode: [] },
 };
 
@@ -187,8 +188,7 @@ window.skillsFather = {
   applyUpdates: async () => library,
   setUpdatePolicy: async () => library,
   repositoryFolders: async (repo) => ({ repo, folders: [] }),
-  onSyncAttention: () => () => {},
-  syncAttention: async () => false,
+  onSyncStatusChanged: () => () => {},
   syncReview: async () => ({ files: [], conflicts: [] }),
   compareSync: async () => exampleFiles.diffs[0],
   approveSync: async () => exampleSync,

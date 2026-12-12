@@ -11,7 +11,7 @@ const { safeSyncMessage } = require('./sensitive.cjs');
 const repository = 'skills-father-backup';
 const syncInterval = 5 * 60 * 1000;
 
-function createGitHubBackup({ directory, library, safeStorage, clientId, installedAgents, onRestore = () => {}, onAttention = (_visible) => {}, request = fetch }) {
+function createGitHubBackup({ directory, library, safeStorage, clientId, installedAgents, onRestore = () => {}, onStatusChanged = () => {}, request = fetch }) {
   const stateFile = path.join(directory, 'github-backup.json');
   const { api, oauth } = createGitHubClient(request);
   const configured = typeof clientId === 'string' && clientPattern.test(clientId);
@@ -75,7 +75,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     review = result.review || null;
     if (review) {
       await record(connection, { kind: 'review', conflicts: review.summary.conflicts, flagged: review.summary.flagged });
-      onAttention(true);
+      onStatusChanged();
       return;
     }
     const { remoteSha, hash, lastBackup, ...credentials } = connection;
@@ -83,7 +83,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
       lastSync: new Date().toISOString(), pendingAgents: result.skipped });
     notice = { kind: 'success', text: 'Library synced.' };
     await record(connection, { kind: 'success', commit: result.commit, count: result.count, copies: result.copies });
-    onAttention(!!result.skipped.length);
+    onStatusChanged();
   }
 
   async function connect(result) {
@@ -160,7 +160,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     catch (error) {
       notice = { kind: 'error', text: safeSyncMessage(error) };
       await record(await readJson(stateFile).catch(() => null), { kind: 'error', error: notice.text });
-      onAttention(true);
+      onStatusChanged();
     }
     finally { work = null; }
   }
@@ -180,7 +180,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
       if (error instanceof GitHubAuthorizationError) reauthorizationRequired = true;
       notice = { kind: 'error', text: safeSyncMessage(error) };
       await record(connection, { kind: 'error', error: notice.text });
-      onAttention(true);
+      onStatusChanged();
     } finally {
       work = null;
     }
@@ -246,7 +246,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
       if (work) throw new Error('Wait for sync to finish before disconnecting.');
       work = 'disconnecting';
       stopLogin();
-      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; onAttention(false); }
+      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; onStatusChanged(); }
       finally { work = null; }
       return status();
     },

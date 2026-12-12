@@ -90,6 +90,12 @@
   min-width: 0;
 }
 
+.agent-sync-note {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--type-caption);
+}
+
 .agent-path {
   display: inline-flex;
   align-items: center;

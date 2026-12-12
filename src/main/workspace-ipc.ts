@@ -4,7 +4,6 @@ import { repositoryFolders } from './services/market.cjs';
 import type { createLibrary } from './services/library.cjs';
 import type { createGitHubBackup } from './services/github-backup.cjs';
 import type { Requests } from '../shared/ipc';
-import type { DeploymentChange } from '../shared/types';
 import dialogCopy from './locales/native-dialogs.json';
 
 export type Register = <K extends keyof Requests>(
@@ -29,14 +28,9 @@ export function workspaceHandlers(handle: Register, deps: {
     return result;
   }
 
-  function checkAgent(action: DeploymentChange) {
-    if (action?.kind === 'preset' && !agents().includes(action.agent)) throw new Error('Scan for local agents first.');
-    return action;
-  }
-
   handle('usage', (_, id) => library.usage(detected(), id));
-  handle('previewChange', (_, action) => library.previewChange(checkAgent(action), agents()));
-  handle('commitChange', (_, action, stamp) => change(library.commitChange(checkAgent(action), agents(), stamp)));
+  handle('previewChange', (_, action) => library.previewChange(action, agents()));
+  handle('commitChange', (_, action, stamp) => change(library.commitChange(action, agents(), stamp)));
   handle('organize', () => library.scanLocal(agents()));
   handle('inspectRepository', (_, input) => library.inspectRepository(input));
   handle('inspectFile', async ({ sender }, kind) => {
@@ -80,10 +74,5 @@ export function workspaceHandlers(handle: Register, deps: {
   handle('openSyncCopies', async (_, id) => {
     const error = await shell.openPath(await backup.copies(id));
     if (error) throw new Error(error);
-  });
-  handle('syncAttention', async () => {
-    const state = await backup.status();
-    return !!(state.review || state.reauthorizationRequired || state.pendingAgents.length || state.notice?.kind === 'error' ||
-      state.history[0]?.kind === 'error' || state.history[0]?.kind === 'review');
   });
 }

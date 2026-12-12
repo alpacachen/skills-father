@@ -12,7 +12,7 @@ export type Placement = {
   ownerName?: string;
   skill: string;
   path: string;
-  action: 'add' | 'remove' | 'keep' | 'blocked' | 'pending' | 'missing' | 'previous' | 'unmanaged' | 'linked' | 'original';
+  action: 'add' | 'remove' | 'keep' | 'blocked' | 'pending' | 'unavailable' | 'missing' | 'previous' | 'unmanaged' | 'linked' | 'original';
   reason?: string;
   discovery?: 'unknown' | 'disabled' | 'found';
   presets?: string[];

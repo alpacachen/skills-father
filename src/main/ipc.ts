@@ -43,7 +43,11 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
 
   const userData = app.getPath('userData');
   const libraryRoot = path.join(userData, 'library');
-  const library = createLibrary(libraryRoot, { trashItem: (file) => shell.trashItem(file) });
+  let detected = new Map<string, NonNullable<Awaited<ReturnType<typeof detectAgents>>[number]>>();
+  const library = createLibrary(libraryRoot, {
+    detectedAgents: () => [...detected.keys()],
+    trashItem: (file) => shell.trashItem(file),
+  });
   const nativeUpdates = nativeUpdateRepository(app.isPackaged, process.platform, process.resourcesPath) === releaseRepository;
   const github = createGitHubNetwork();
   const updates = createAppUpdates({
@@ -57,7 +61,6 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
     },
   });
 
-  let detected = new Map<string, NonNullable<Awaited<ReturnType<typeof detectAgents>>[number]>>();
   const pending = new Map<string, Promise<Catalog>>();
   const catalogs = new Map<string, Map<string, SkillTrashTarget | null>>();
   let watchedAgent: { id: string; stop(): void } | null = null;
@@ -79,9 +82,9 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
     directory: userData, library, safeStorage, clientId: githubClientId, request: github.request,
     installedAgents: async () => (await detectAgents()).map(({ id }) => id),
     onRestore: libraryChanged,
-    onAttention: (visible: boolean) => {
+    onStatusChanged: () => {
       for (const window of BrowserWindow.getAllWindows()) {
-        if (!window.webContents.isDestroyed()) window.webContents.send(notifications.syncAttention, visible);
+        if (!window.webContents.isDestroyed()) window.webContents.send(notifications.syncStatusChanged);
       }
     },
   });

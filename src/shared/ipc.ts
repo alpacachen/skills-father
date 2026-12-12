@@ -1,6 +1,6 @@
 import type { DesktopApi, ImportSession } from './types';
 
-export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' | 'onUpdateChanged' | 'onSyncAttention' | 'dropImport'> & {
+export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' | 'onUpdateChanged' | 'onSyncStatusChanged' | 'dropImport'> & {
   dropImport(path: string): Promise<ImportSession>;
 };
 
@@ -32,7 +32,6 @@ export const channels = {
   approveSync: 'sync:approve-sync',
   exportSyncCopy: 'sync:export-sync-copy',
   openSyncCopies: 'sync:open-sync-copies',
-  syncAttention: 'sync:sync-attention',
   detect: 'agents:detect',
   skills: 'agents:skills',
   readAgentSkill: 'agents:read-skill',
@@ -73,7 +72,7 @@ export const channels = {
 
 export const notifications = {
   agentChanged: 'agents:changed',
-  syncAttention: 'sync:attention-changed',
+  syncStatusChanged: 'sync:status-changed',
   libraryRestored: 'library:restored',
   updateChanged: 'updates:changed',
 } as const;

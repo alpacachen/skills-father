@@ -63,6 +63,8 @@ Sync is optional. GitHub's OAuth device flow requests the [`repo` scope](https:/
 
 Select **GitHub sync** in the sidebar and connect your account. **Open skills folder** opens the Git worktree. Each skill lives at `<name>/SKILL.md`, alongside its scripts and assets. Review the first upload, including hidden and ignored files. Move secrets outside the folder and rescan. After the first successful sync, the app checks for changes every five minutes while open.
 
+Agents with enabled presets appear below local agents when this device cannot detect them. You can edit their shared presets there. The next sync after detection applies the selections. Skills kept only in an agent’s own folder stay on that device.
+
 ### Use a coding agent
 
 With the desktop app open, run `npm run cli -- list` from a checkout. In **Marketplace → Import**, install the **Official Skills Father skill** and enable its preset for your agent. The bundled client needs Node.js. An agent can compare duplicates or propose a preset change. Writes require a separate `apply` command against the reviewed plan. See [workflow and CLI examples](docs/workflows.md).

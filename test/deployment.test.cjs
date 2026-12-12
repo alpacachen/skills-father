@@ -65,16 +65,33 @@ test('bulk moves and toggles never act on stale membership', async (t) => {
   const { library, install } = await workspace(t);
   await install('first', 'development');
   const command = { kind: 'preset', agent: 'codex', tag: 'development', enabled: true };
-  const preview = await library.previewChange(command);
+  const detected = ['codex'];
+  const preview = await library.previewChange(command, detected);
   const installed = await install('second', 'development');
-  await assert.rejects(library.commitChange(command, [], preview.stamp), /Review the impact/);
+  await assert.rejects(library.commitChange(command, detected, preview.stamp), /Review the impact/);
   await library.applyPreset('codex', 'development', true);
   const move = { kind: 'move', ids: installed.skills.map(({ id }) => id), tag: 'review' };
-  const planned = await library.previewChange(move);
+  const planned = await library.previewChange(move, detected);
   assert.equal(planned.changes.length, 2);
-  const state = await library.commitChange(move, [], planned.stamp);
+  const state = await library.commitChange(move, detected, planned.stamp);
   assert.deepEqual(state.deployed.codex, []);
   assert.ok(state.skills.every(({ tags }) => tags[0] === 'review'));
+});
+
+test('only configured agents can be edited while absent and a scan invalidates a configuration-only preview', async (t) => {
+  const { library, install, place } = await workspace(t);
+  await install('one', 'review');
+  const enable = { kind: 'preset', agent: 'codex', tag: 'review', enabled: true };
+  await assert.rejects(library.previewChange(enable, []), /Scan for local agents/);
+  await library.applyPreset('codex', 'review', true);
+  const disable = { ...enable, enabled: false };
+  const plan = await library.previewChange(disable, []);
+  assert.equal(plan.changes.length, 0);
+  await assert.rejects(library.commitChange(disable, ['codex'], plan.stamp), /Review the impact/);
+  const saved = await library.commitChange(disable, [], plan.stamp);
+  assert.deepEqual(saved.configuredAgents, []);
+  await fs.access(place('codex', 'one', 'SKILL.md'));
+  await assert.rejects(library.previewChange(enable, []), /Scan for local agents/);
 });
 
 test('the agent catalog attributes inherited links by path and keeps a different local copy separate', async (t) => {

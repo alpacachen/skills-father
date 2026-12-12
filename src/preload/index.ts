@@ -33,7 +33,6 @@ const api: DesktopApi = {
   approveSync: (...args) => invoke('approveSync', ...args),
   exportSyncCopy: (...args) => invoke('exportSyncCopy', ...args),
   openSyncCopies: (...args) => invoke('openSyncCopies', ...args),
-  syncAttention: (...args) => invoke('syncAttention', ...args),
   detect: () => invoke('detect'),
   skills: (id) => invoke('skills', id),
   readAgentSkill: (id, file) => invoke('readAgentSkill', id, file),
@@ -76,10 +75,10 @@ const api: DesktopApi = {
   downloadUpdate: () => invoke('downloadUpdate'),
   installUpdate: () => invoke('installUpdate'),
   openRelease: () => invoke('openRelease'),
-  onSyncAttention(handler) {
-    const listener = (_: IpcRendererEvent, visible: boolean) => handler(visible);
-    ipcRenderer.on(notifications.syncAttention, listener);
-    return () => ipcRenderer.removeListener(notifications.syncAttention, listener);
+  onSyncStatusChanged(handler) {
+    const listener = () => handler();
+    ipcRenderer.on(notifications.syncStatusChanged, listener);
+    return () => ipcRenderer.removeListener(notifications.syncStatusChanged, listener);
   },
   dropImport: (file) => invoke('dropImport', webUtils.getPathForFile(file)),
   backupStatus: () => invoke('backupStatus'),

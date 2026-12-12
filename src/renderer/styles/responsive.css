@@ -24,6 +24,7 @@
 
   .brand__name,
   .nav-row__label,
+  .nav-row__status,
   .nav-badge {
     display: none;
   }

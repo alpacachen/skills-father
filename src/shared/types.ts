@@ -8,7 +8,7 @@ export type MarketOptions = { category: string; sort: MarketSort; cursor?: Marke
 export type MarketPage = { skills: MarketSkill[]; next: MarketCursor | null };
 export type MarketCategory = { id: string; name: string; nameEn: string };
 
-export type Agent = { id: string; name: string; location: string; supportsPresets: boolean };
+export type Agent = { id: string; name: string; location: string | null; supportsPresets: boolean };
 
 export type SkillPresentation = { publisher?: string; githubAuthor?: string; iconUrl?: string; sourceUrl?: string };
 
@@ -70,6 +70,7 @@ export type Library = {
   tags: Tag[];
   skills: LibrarySkill[];
   presets: Record<string, Record<string, string[]>>;
+  configuredAgents: Pick<Agent, 'id' | 'name'>[];
   deployed: Record<string, string[]>;
 };
 export type SkillUpdate = {
@@ -156,8 +157,7 @@ export interface DesktopApi extends WorkspaceApi {
   approveSync(token: string, choices: SyncChoice[], includeSensitive: boolean): Promise<BackupStatus>;
   exportSyncCopy(token: string, path: string, side: SyncChoice['side']): Promise<boolean>;
   openSyncCopies(id: string): Promise<void>;
-  syncAttention(): Promise<boolean>;
-  onSyncAttention(handler: (visible: boolean) => void): () => void;
+  onSyncStatusChanged(handler: () => void): () => void;
   openLibraryFolder(): Promise<void>;
   openDeviceLogin(): Promise<void>;
   openBackupRepository(): Promise<void>;

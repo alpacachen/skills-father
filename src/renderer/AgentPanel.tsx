@@ -7,7 +7,9 @@ import { PresetPanel } from './PresetControls';
 import { ImportDialog } from './ImportDialog';
 import { SkillCard, SkillSkeleton } from './SkillCard';
 import { Button, CopyButton, Status, EmptyState } from './ui';
-import type { Agent, AppliedSkill, Catalog, Library, Skill } from '../shared/types';
+import type { Agent, AppliedSkill, Catalog, Library, LibrarySkill, Skill } from '../shared/types';
+
+type AgentSkill = Skill | AppliedSkill | LibrarySkill;
 
 const fileNotes = {
   'query-failed': 'Agent list unavailable. Local folders scanned.',
@@ -19,17 +21,22 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
+  const local = agent.location !== null;
+  const [loading, setLoading] = useState(local);
   const [failed, setFailed] = useState(false);
   const [localRevision, setLocalRevision] = useState(0);
   const [importing, setImporting] = useState<Skill | AppliedSkill | null>(null);
   const libraryById = new Map(library?.skills.map((skill) => [skill.id, skill]));
 
-  useEffect(() => window.skillsFather.onAgentChanged((id) => {
-    if (id === agent.id) setLocalRevision((value) => value + 1);
-  }), [agent.id]);
+  useEffect(() => {
+    if (!local) return;
+    return window.skillsFather.onAgentChanged((id) => {
+      if (id === agent.id) setLocalRevision((value) => value + 1);
+    });
+  }, [agent.id, local]);
 
   useEffect(() => {
+    if (!local) return;
     let current = true;
     setLoading(true);
     setFailed(false);
@@ -38,7 +45,7 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
       () => { if (current) { setFailed(true); setLoading(false); } },
     );
     return () => { current = false; };
-  }, [agent.id, revision, localRevision]);
+  }, [agent.id, local, revision, localRevision]);
 
   async function trashSkill(file: string) {
     if (await window.skillsFather.trashAgentSkill(agent.id, file, language)) {
@@ -55,30 +62,32 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
   const filtering = !!query.trim();
   const inherited = new Map(catalog?.skills.flatMap(({ inherited }) =>
     inherited ? [[inherited.owner, inherited.agentName] as const] : []));
-  const groups = catalog && [
+  const groups = (catalog || !local) && [
     ...appliedTags.map((tag) => ({
       id: `preset:${tag.id}`,
       title: tagName(tag),
       kind: 'preset' as const,
-      skills: catalog.presetSkills.filter(({ presets }) => presets.some(({ id }) => id === tag.id)),
-      empty: t(loading ? 'Loading skills…' : 'This preset has no deployed skills.'),
+      skills: catalog
+        ? catalog.presetSkills.filter(({ presets }) => presets.some(({ id }) => id === tag.id))
+        : (library?.presets[agent.id]?.[tag.id] ?? []).flatMap((id) => libraryById.get(id) ?? []),
+      empty: t(!local ? 'No skills with this preset yet.' : loading ? 'Loading skills…' : 'This preset has no deployed skills.'),
     })),
     ...[...inherited].map(([id, name]) => ({
       id: 'via:' + id,
       title: t('Via {name}', { name }),
       kind: 'inherited' as const,
-      skills: catalog.skills.filter((skill) => skill.inherited?.owner === id),
+      skills: catalog?.skills.filter((skill) => skill.inherited?.owner === id) ?? [],
       empty: '',
     })),
-    {
+    ...(catalog ? [{
       id: 'local',
       title: t('Local skills'),
       kind: 'local' as const,
       skills: catalog.skills.filter((skill) => !skill.inherited),
       empty: t('No local skills found.'),
-    },
+    }] : []),
   ].map((group) => {
-    const skills = group.skills.filter((skill: Skill | AppliedSkill) => {
+    const skills = group.skills.filter((skill: AgentSkill) => {
       if (!filtering) return true;
       const entry = 'id' in skill ? libraryById.get(skill.id) : undefined;
       return matchesSkill(skill, query) || (entry && matchesSkill(entry, query));
@@ -93,10 +102,12 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
           <div className="agent-tile"><AgentMark id={agent.id} /></div>
           <div className="agent-heading__text">
             <h1 id="agent-title" className="page-title">{agent.name}</h1>
-            <p className="agent-path">
+            {agent.location !== null ? <p className="agent-path">
               <span title={agent.location}>{agent.location}</span>
               <CopyButton value={agent.location} />
-            </p>
+            </p> : (
+              <p className="agent-sync-note">{t('Not detected on this device. Preset changes sync across devices.')}</p>
+            )}
           </div>
         </div>
         <SkillSearch value={query} onChange={setQuery} label={t('Search skills')} />
@@ -111,7 +122,7 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
           <Button size="sm" onClick={() => setLocalRevision((value) => value + 1)}>{t('Retry')}</Button>
         </div>
       )}
-      {!catalog && !failed && (
+      {local && !catalog && !failed && (
         <>
           <p role="status" className="sr-only">{t('Loading skills…')}</p>
           <ul className="skill-grid" aria-hidden="true">
@@ -151,7 +162,12 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
                 <EmptyState icon={<FolderOpen size={18} aria-hidden="true" />} title={group.empty} />
               ) : (
                 <ul className="skill-grid">
-                  {group.skills.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((skill: Skill | AppliedSkill, index) => {
+                  {group.skills.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((skill: AgentSkill, index) => {
+                    if ('tags' in skill) return (
+                      <SkillCard key={skill.id} name={skill.name} description={skill.description} presentation={skill}
+                        loadContent={() => window.skillsFather.readLibrarySkill(skill.id)}
+                        reveal={() => window.skillsFather.revealLibrarySkill(skill.id)} />
+                    );
                     const preset = 'id' in skill ? skill : null;
                     const libraryId = preset && !preset.original ? preset.id : skill.inherited?.skill;
                     const load = libraryId ? () => window.skillsFather.readLibrarySkill(libraryId)
