@@ -28,7 +28,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@noble/hashes": "1.8.2",
+    "@noble/hashes": "2.5.0",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
