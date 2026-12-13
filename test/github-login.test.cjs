@@ -30,8 +30,10 @@ test('older sign-ins pause without reading the keychain and keep the sync baseli
   let calls = 0;
   let id = 43;
   let verified = 0;
+  let changed = Promise.withResolvers();
   const backup = createGitHubBackup({
     directory, clientId: 'TestClient12345',
+    onStatusChanged: () => changed.resolve(),
     async request(url) {
       calls++;
       if (url.endsWith('/device/code')) return device();
@@ -56,20 +58,29 @@ test('older sign-ins pause without reading the keychain and keep the sync baseli
   await backup.cancel();
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
 
-  async function reconnect() {
-    await backup.begin();
-    t.mock.timers.tick(5000);
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const result = await backup.status();
-      if (!result.device && !result.working) return result;
-    }
-    assert.fail('Reconnect did not complete');
-  }
-
-  assert.equal((await reconnect()).reauthorizationRequired, true);
+  await backup.begin();
+  t.mock.timers.tick(5000);
+  await changed.promise;
+  assert.equal((await backup.status()).reauthorizationRequired, true);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
+
   id = 42;
-  const result = await reconnect();
+  changed = Promise.withResolvers();
+  await backup.begin();
+  // Hold one status read across the verified reconnect, as can happen on a slow filesystem.
+  const started = Promise.withResolvers();
+  const readFile = fs.readFile;
+  t.mock.method(fs, 'readFile', async (...args) => {
+    const bytes = await readFile(...args);
+    started.resolve();
+    await changed.promise;
+    return bytes;
+  }, { times: 1 });
+  const pending = backup.status();
+  await started.promise;
+  t.mock.timers.tick(5000);
+  const result = await pending;
+  assert.equal(result.working, null);
   assert.equal(result.reauthorizationRequired, false);
   assert.equal(result.lastSync, saved.lastSync);
   assert.deepEqual(result.pendingAgents, saved.pendingAgents);

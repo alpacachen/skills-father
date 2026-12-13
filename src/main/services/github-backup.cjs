@@ -20,7 +20,13 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
   let notice = null;
   let reauthorizationRequired = false;
   let review = null;
+  let statusRevision = 0;
   const historyFile = path.join(directory, 'github-sync-history.json');
+
+  function publishStatus() {
+    statusRevision++;
+    onStatusChanged();
+  }
 
   async function history(connection) {
     if (!connection?.repositoryId) return [];
@@ -75,7 +81,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
     review = result.review || null;
     if (review) {
       await record(connection, { kind: 'review', conflicts: review.summary.conflicts, flagged: review.summary.flagged });
-      onStatusChanged();
+      publishStatus();
       return;
     }
     const { remoteSha, hash, lastBackup, ...credentials } = connection;
@@ -83,7 +89,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       lastSync: new Date().toISOString(), pendingAgents: result.skipped });
     notice = { kind: 'success', text: 'Library synced.' };
     await record(connection, { kind: 'success', commit: result.commit, count: result.count, copies: result.copies });
-    onStatusChanged();
+    publishStatus();
   }
 
   async function connect(result) {
@@ -163,7 +169,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
     catch (error) {
       notice = { kind: 'error', text: safeSyncMessage(error) };
       await record(await readConnection(stateFile).catch(() => null), { kind: 'error', error: notice.text });
-      onStatusChanged();
+      publishStatus();
     }
     finally { work = null; }
   }
@@ -183,7 +189,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       if (error instanceof GitHubAuthorizationError) reauthorizationRequired = true;
       notice = { kind: 'error', text: safeSyncMessage(error) };
       await record(connection, { kind: 'error', error: notice.text });
-      onStatusChanged();
+      publishStatus();
     } finally {
       work = null;
     }
@@ -201,9 +207,13 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
   }
 
   async function status() {
+    const revision = statusRevision;
     const connection = await readConnection(stateFile);
+    const entries = await history(connection);
+    // A reconnect can finish during either read. Never pair old credentials with the new idle state.
+    if (revision !== statusRevision) return status();
     return {
-      review: review?.summary || null, history: await history(connection),
+      review: review?.summary || null, history: entries,
       configured, reauthorizationRequired: reauthorizationRequired || (!!connection && !hasCredentials(connection)),
       needsFirstSync: !!connection && !connection.gitHead,
       login: connection?.login || null, repository,
@@ -246,7 +256,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       if (work) throw new Error('Wait for sync to finish before disconnecting.');
       work = 'disconnecting';
       stopLogin();
-      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; onStatusChanged(); }
+      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; publishStatus(); }
       finally { work = null; }
       return status();
     },
