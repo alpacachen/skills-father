@@ -1,24 +1,33 @@
 const { GitHubAuthorizationError } = require('./github-client.cjs');
+const { readJson } = require('./json-store.cjs');
 
-function issueCredentials(safeStorage, clientId, result) {
-  if (typeof result.access_token !== 'string' || !result.access_token) throw new GitHubAuthorizationError();
-  const encrypted = safeStorage.encryptString(JSON.stringify({
-    access: result.access_token,
-    refresh: typeof result.refresh_token === 'string' ? result.refresh_token : null,
-  })).toString('base64');
-  const expiresAt = Number.isFinite(result.expires_in) ? Date.now() + result.expires_in * 1000 : null;
-  return { encrypted, credentialVersion: 1, clientId, expiresAt };
+const credentialVersion = 2;
+
+function validToken(value) {
+  return typeof value === 'string' && /^[!-~]+$/.test(value);
 }
 
-function readCredentials(safeStorage, connection) {
-  try {
-    const plaintext = safeStorage.decryptString(Buffer.from(connection.encrypted, 'base64'));
-    const credentials = connection.credentialVersion === 1 ? JSON.parse(plaintext) : { access: plaintext, refresh: null };
-    if (typeof credentials.access !== 'string' || !credentials.access) throw new Error('Missing access token');
-    return credentials;
-  } catch {
-    throw new GitHubAuthorizationError('Couldn’t read the saved GitHub credentials. Reconnect your account.');
+function issueCredentials(clientId, result) {
+  if (!validToken(result.access_token)) throw new GitHubAuthorizationError();
+  return {
+    credentialVersion, clientId, accessToken: result.access_token,
+    refreshToken: validToken(result.refresh_token) ? result.refresh_token : null,
+    expiresAt: Number.isFinite(result.expires_in) ? Date.now() + result.expires_in * 1000 : null,
+  };
+}
+
+// Earlier credentials require Keychain access. Leave them untouched until GitHub confirms a new sign-in.
+function hasCredentials(connection) {
+  return connection?.credentialVersion === credentialVersion && validToken(connection.accessToken);
+}
+
+async function readConnection(file) {
+  try { return await readJson(file); }
+  catch (error) {
+    // JSON parse errors can quote tokens. Offer sign-in without sending excerpts over IPC.
+    if (error instanceof SyntaxError) return {};
+    throw error;
   }
 }
 
-module.exports = { issueCredentials, readCredentials };
+module.exports = { issueCredentials, hasCredentials, readConnection };

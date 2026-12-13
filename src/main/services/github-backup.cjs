@@ -3,7 +3,7 @@ const path = require('node:path');
 const { readJson, writeJson } = require('./json-store.cjs');
 const { clientPattern } = require('./app-config.cjs');
 const { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError } = require('./github-client.cjs');
-const { issueCredentials, readCredentials } = require('./github-credentials.cjs');
+const { issueCredentials, hasCredentials, readConnection } = require('./github-credentials.cjs');
 const { includesPath } = require('./deployment.cjs');
 const { syncLibrary } = require('./library-sync.cjs');
 const { safeSyncMessage } = require('./sensitive.cjs');
@@ -11,7 +11,7 @@ const { safeSyncMessage } = require('./sensitive.cjs');
 const repository = 'skills-father-backup';
 const syncInterval = 5 * 60 * 1000;
 
-function createGitHubBackup({ directory, library, safeStorage, clientId, installedAgents, onRestore = () => {}, onStatusChanged = () => {}, request = fetch }) {
+function createGitHubBackup({ directory, library, clientId, installedAgents, onRestore = () => {}, onStatusChanged = () => {}, request = fetch }) {
   const stateFile = path.join(directory, 'github-backup.json');
   const { api, oauth } = createGitHubClient(request);
   const configured = typeof clientId === 'string' && clientPattern.test(clientId);
@@ -87,12 +87,12 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
   }
 
   async function connect(result) {
-    const credentials = issueCredentials(safeStorage, clientId, result);
-    const token = result.access_token;
+    const credentials = issueCredentials(clientId, result);
+    const token = credentials.accessToken;
     const user = await (await api('/user', token)).json();
     const login = user?.login;
     if (typeof login !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) throw new Error('Couldn’t identify your GitHub account.');
-    const saved = await readJson(stateFile);
+    const saved = await readConnection(stateFile);
     const previous = typeof saved?.login === 'string' && saved.login.toLowerCase() === login.toLowerCase() ? saved : null;
     let repo = await api(endpoint(login), token, { nullable: true });
     if (!repo) {
@@ -103,8 +103,11 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     }
     const info = await repo.json();
     requirePrivateRepository(info, previous?.repositoryId);
-    const connection = { lastSync: null, pendingAgents: [],
-      ...previous, ...credentials, login, repositoryId: info.id };
+    const connection = {
+      ...credentials, login, repositoryId: info.id,
+      gitHead: previous?.gitHead, remoteSha: previous?.remoteSha,
+      lastSync: previous?.lastSync ?? null, pendingAgents: previous?.pendingAgents ?? [],
+    };
     await writeJson(stateFile, connection);
     reauthorizationRequired = false;
     review = null;
@@ -159,7 +162,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     try { await connect(result); }
     catch (error) {
       notice = { kind: 'error', text: safeSyncMessage(error) };
-      await record(await readJson(stateFile).catch(() => null), { kind: 'error', error: notice.text });
+      await record(await readConnection(stateFile).catch(() => null), { kind: 'error', error: notice.text });
       onStatusChanged();
     }
     finally { work = null; }
@@ -170,8 +173,8 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     let connection;
     work = 'syncing';
     try {
-      connection = await readJson(stateFile);
-      if (!connection) return;
+      connection = await readConnection(stateFile);
+      if (!hasCredentials(connection)) return;
       if (auto && (!connection.gitHead || reauthorizationRequired || (connection.lastSync && Date.now() - Date.parse(connection.lastSync) < syncInterval))) return;
       notice = null;
       const token = await accessToken(connection);
@@ -187,22 +190,22 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
   }
 
   async function accessToken(connection) {
-    const { access, refresh } = readCredentials(safeStorage, connection);
-    if (!connection.expiresAt || connection.expiresAt > Date.now() + 60_000) return access;
-    if (!refresh || !clientPattern.test(connection.clientId || '')) throw new GitHubAuthorizationError();
+    if (!connection.expiresAt || connection.expiresAt > Date.now() + 60_000) return connection.accessToken;
+    if (!connection.refreshToken || !clientPattern.test(connection.clientId || '')) throw new GitHubAuthorizationError();
     const result = await oauth('oauth/access_token', {
-      client_id: connection.clientId, grant_type: 'refresh_token', refresh_token: refresh,
+      client_id: connection.clientId, grant_type: 'refresh_token', refresh_token: connection.refreshToken,
     });
-    Object.assign(connection, issueCredentials(safeStorage, connection.clientId, result));
+    Object.assign(connection, issueCredentials(connection.clientId, result));
     await writeJson(stateFile, connection);
-    return result.access_token;
+    return connection.accessToken;
   }
 
   async function status() {
-    const connection = await readJson(stateFile);
+    const connection = await readConnection(stateFile);
     return {
       review: review?.summary || null, history: await history(connection),
-      configured, reauthorizationRequired, needsFirstSync: !!connection && !connection.gitHead,
+      configured, reauthorizationRequired: reauthorizationRequired || (!!connection && !hasCredentials(connection)),
+      needsFirstSync: !!connection && !connection.gitHead,
       login: connection?.login || null, repository,
       lastSync: connection?.lastSync || null, pendingAgents: connection?.pendingAgents || [],
       device: flow?.deviceCode ? { code: flow.userCode, expires: flow.expires } : null,
@@ -216,9 +219,6 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     async begin() {
       if (!configured) throw new Error('GitHub sync is unavailable in this build.');
       if (work || flow) return status();
-      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) {
-        throw new Error('The system credential store is unavailable.');
-      }
       const session = { controller: new AbortController() };
       flow = session;
       notice = null;
@@ -260,7 +260,7 @@ function createGitHubBackup({ directory, library, safeStorage, clientId, install
     },
     async copies(id) {
       if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)
-          || !(await history(await readJson(stateFile))).some((entry) => entry.copies === id)) throw new Error('This version could not be found.');
+          || !(await history(await readConnection(stateFile))).some((entry) => entry.copies === id)) throw new Error('This version could not be found.');
       return path.join(path.dirname(library.directory), 'conflict-copies', id);
     },
     async approve(token, choices, includeSensitive = false) {

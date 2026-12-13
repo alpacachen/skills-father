@@ -18,10 +18,12 @@ The initial request times out after eight seconds. Canceling it or a pending aut
 
 1. Request a short-lived device code. The renderer receives the user code and expiration only.
 2. After approval, resolve the GitHub account, create or find the private repository, and record its repository ID.
-3. Encrypt access and refresh tokens with Electron's platform storage. Before each sync, check the current repository ID and privacy. An expiring token is refreshed before use.
+3. Save access and refresh tokens in plain text in `userData/github-backup.json`. Before each sync, refresh an expiring token and verify the repository ID and privacy.
 4. Fetch the default branch using the isolated network session. Check privacy and identity again before pushing. Credentials stay in the main process and out of the Git configuration.
 
-Same-account reauthorization keeps the local commit history. Disconnect removes the local credential file. Both the Git worktree and the remote repository remain available.
+The main process writes this file atomically outside the worktree with mode `0600` on POSIX. Any process with read access to the file can use its tokens. Keep it out of support bundles and shared backups. The renderer receives account and sync status only. Disconnect deletes the file and leaves the local skills, Git history and remote repository intact.
+
+Clients through v0.1.3 stored encrypted credentials. When the app finds an older record, it pauses sync and offers **Reconnect GitHub** without requesting access to the system keychain. Canceling leaves the record intact. Signing in to the same account preserves the sync baseline after the private repository ID has been verified. The new record uses `credentialVersion: 2` and omits the old ciphertext.
 
 ## Working directory
 

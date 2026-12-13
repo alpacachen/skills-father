@@ -61,6 +61,8 @@ Skills Father checks GitHub Releases for new versions. On macOS and Windows, cho
 
 Sync is optional. GitHub's OAuth device flow requests the [`repo` scope](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps), which can grant access to other private repositories. Review the [permissions and sync model](docs/github-backup.md) before connecting.
 
+The app stores GitHub tokens in plain text in the local app data folder, outside your synced library. **Disconnect** removes them from this device. If you connected with v0.1.3 or earlier, choose **Reconnect GitHub** once on each device to resume syncing.
+
 Select **GitHub sync** in the sidebar and connect your account. **Open skills folder** opens the Git worktree. Each skill lives at `<name>/SKILL.md`, alongside its scripts and assets. Review the first upload, including hidden and ignored files. Move secrets outside the folder and rescan. After the first successful sync, the app checks for changes every five minutes while open.
 
 Agents with enabled presets appear below local agents when this device cannot detect them. You can edit their shared presets there. The next sync after detection applies the selections. Skills kept only in an agent’s own folder stay on that device.

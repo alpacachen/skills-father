@@ -16,6 +16,12 @@ const backupActions = {
 
 type Action = 'authorizing' | 'syncing' | 'busy';
 
+function syncSchedule(status: BackupStatus) {
+  if (status.reauthorizationRequired) return 'Reconnect to resume';
+  if (status.review) return 'Paused for review';
+  return status.needsFirstSync ? 'After first sync' : 'Every 5 minutes while open';
+}
+
 export function BackupPanel({ library, agents }: {
   library: Library | null; agents: Agent[];
 }) {
@@ -103,7 +109,7 @@ export function BackupPanel({ library, agents }: {
         {status.device ? (
           <div className="device-box">
             <h2>{t('Enter your device code')}</h2>
-            <p>{t('Enter the code on GitHub to sync your skills folder with a private repository.')}</p>
+            <p>{t('Enter the code on GitHub. Your GitHub token is saved in plain text on this device.')}</p>
             <div className="notice-row">
               <code className="device-code">{status.device.code}</code>
               <Button size="sm" onClick={() => run(async () => {
@@ -121,7 +127,7 @@ export function BackupPanel({ library, agents }: {
             <dl className="backup-facts">
               <div><dt>{t('Last synced')}</dt><dd>{status.lastSync ? new Date(status.lastSync).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' }) : t('Never')}</dd></div>
               <div><dt>{t('Skills on this device')}</dt><dd>{library ? skillCount(library.skills.length) : '—'}</dd></div>
-              <div><dt>{t('Auto sync')}</dt><dd>{t(status.review ? 'Paused for review' : status.needsFirstSync ? 'After first sync' : 'Every 5 minutes while open')}</dd></div>
+              <div><dt>{t('Auto sync')}</dt><dd>{t(syncSchedule(status))}</dd></div>
             </dl>
             {status.review && !status.reauthorizationRequired && (
               <div className="sync-attention">

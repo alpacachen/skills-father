@@ -40,7 +40,7 @@ flowchart LR
 | `services/github-backup.cjs` | Account and repository selection, synchronization policy and status |
 | `services/library-sync.cjs` | Three-way file merge, portable metadata and local commit |
 | `services/git-files.cjs` and `git-remote.cjs` | Filesystem operations, Git objects and authenticated transport |
-| `services/github-client.cjs` and `github-credentials.cjs` | GitHub transport and the encrypted credential format |
+| `services/github-client.cjs` and `github-credentials.cjs` | GitHub transport and the local [credential file](github-backup.md#state-and-permissions) |
 | `shared/` and `preload/` | Typed request names and the renderer's allowed capabilities |
 
 The renderer has no direct filesystem or secret access. It sends typed operations through preload. Main resolves local paths, checks ownership before destructive actions, and emits status changes for the renderer.

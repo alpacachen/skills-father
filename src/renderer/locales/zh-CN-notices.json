@@ -84,8 +84,6 @@
   "GitHub didn’t confirm that a private repository was created.": "GitHub 未确认已创建私有仓库。",
   "The device code has expired. Reconnect to get a new code.": "设备验证码已过期，请重新连接。",
   "GitHub authorization wasn’t completed. Try reconnecting.": "GitHub 授权未完成，请重新连接。",
-  "Couldn’t read the saved GitHub credentials. Reconnect your account.": "无法读取本机保存的 GitHub 登录，请重新绑定。",
-  "The system credential store is unavailable.": "当前系统的凭据存储不可用。",
   "Couldn’t get a GitHub device code.": "无法取得 GitHub 设备验证码。",
   "Scan for local agents first.": "请先检测本机 Agent。",
   "GitHub backup is unavailable in this build.": "此构建未启用 GitHub 备份。",

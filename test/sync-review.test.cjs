@@ -14,7 +14,6 @@ async function scenario(t) {
   t.after(() => fs.rm(folder, { force: true, recursive: true }));
   const remote = await gitServer(folder);
   await remote.seed({ 'README.md': 'Library' });
-  const safeStorage = { encryptString: (data) => Buffer.from(data).reverse(), decryptString: (bytes) => Buffer.from(bytes).reverse().toString() };
   let pushes = 0;
   const create = async (name) => {
     const home = path.join(folder, name);
@@ -29,10 +28,10 @@ async function scenario(t) {
     const file = path.join(home, 'github-backup.json');
     const clientId = 'TestClient12345';
     await fs.writeFile(file, JSON.stringify({
-      login: 'sample', repositoryId: 55, ...issueCredentials(safeStorage, clientId, { access_token: 'fixture' }),
+      login: 'sample', repositoryId: 55, ...issueCredentials(clientId, { access_token: 'fixture' }),
     }), { flag: 'wx' }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
     const backup = createGitHubBackup({
-      directory: home, library, clientId, installedAgents: async () => ['codex'], safeStorage,
+      directory: home, library, clientId, installedAgents: async () => ['codex'],
       request: async (url, options) => {
         if (!url.includes('.git/')) return Response.json({ private: true, id: 55, default_branch: 'main' });
         if (url.endsWith('/git-receive-pack')) pushes++;

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -83,7 +83,7 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
   }, () => console.warn('The local Skills Father CLI is unavailable.'));
 
   const backup = createGitHubBackup({
-    directory: userData, library, safeStorage, clientId: githubClientId, request: github.request,
+    directory: userData, library, clientId: githubClientId, request: github.request,
     installedAgents: async () => (await detectAgents()).map(({ id }) => id),
     onRestore: libraryChanged,
     onStatusChanged: () => {
