@@ -35,7 +35,8 @@ flowchart LR
 | `services/site-network.cjs` and `site-skills.cjs` | Public HTTPS requests, website discovery, lazy files and content verification |
 | `services/skillhub.cjs` | Publisher verification for incomplete listings and compatibility with slug-only headers |
 | `services/skill-package.cjs` and `tar-entries.cjs` | Manifest selection, archive extraction and preview file safety |
-| `services/app-updates.cjs` | Desktop update states and packaged feed validation |
+| `services/app-updates.cjs` | Desktop update states, Windows feed validation and manual recovery |
+| `services/sparkle.cjs` and `scripts/sparkle/Bridge.m` | Packaged Mac updates via Sparkle's native user driver |
 | `services/github-backup.cjs` | Account and repository selection, synchronization policy and status |
 | `services/library-sync.cjs` | Three-way file merge, portable metadata and local commit |
 | `services/git-files.cjs` and `git-remote.cjs` | Filesystem operations, Git objects and authenticated transport |
@@ -43,6 +44,12 @@ flowchart LR
 | `shared/` and `preload/` | Typed request names and the renderer's allowed capabilities |
 
 The renderer has no direct filesystem or secret access. It sends typed operations through preload. Main resolves local paths, checks ownership before destructive actions, and emits status changes for the renderer.
+
+## Desktop updates
+
+The main process selects Sparkle on packaged Macs and electron-updater on packaged Windows with a matching GitHub feed. The renderer sees only the shared status and existing actions. It cannot specify an update URL, path or executable. Development builds and failed native checks use the release page.
+
+The [Sparkle bridge](../scripts/sparkle/Bridge.m) holds one native session and waits for the user's download decision. The adapter polls the bridge on the main thread only during an active operation. A new check dismisses any previous offer. A failed download can retry the same version once before offering the manual release page. Once staged, Sparkle installs on restart or normal quit. See [releasing](releasing.md) for the keys, appcast and end-to-end test.
 
 ## Market previews and downloads
 

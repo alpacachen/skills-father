@@ -20,7 +20,7 @@ function nativeUpdateRepository(packaged, platform, resourcesPath) {
 
 /**
  * @param {{
- *  current: string, repository: string, updater?: import('electron-updater').AppUpdater,
+ *  current: string, repository: string, updater?: import('electron-updater').AppUpdater | import('./sparkle.cjs').SparkleUpdater,
  *  onChange: (status: import('../../shared/types').UpdateStatus) => void,
  *  openExternal: (url: string) => Promise<void>, findRelease?: typeof latestRelease
  * }} options
@@ -66,8 +66,9 @@ function createAppUpdates({ current, repository, updater: native, onChange, open
         if (!result.isUpdateAvailable || !version || semver.prerelease(version) || !semver.gt(version, current)) {
           return { ...base, status: 'current' };
         }
-        return { ...base, status: 'available', version, action: 'download',
-          url: `https://github.com/${repository}/releases/tag/v${encodeURIComponent(version)}` };
+        const url = `https://github.com/${repository}/releases/tag/v${encodeURIComponent(version)}`;
+        if (result.ready) return { ...base, status: 'ready', version, url };
+        return { ...base, status: 'available', version, action: 'download', url };
       } catch (error) {
         // Older releases may have installers without the updater's metadata.
         console.warn('App update feed check failed', error);
@@ -100,14 +101,17 @@ function createAppUpdates({ current, repository, updater: native, onChange, open
     },
     async download() {
       if (!native || state.status !== 'available' || state.action !== 'download') return;
-      const { version } = state;
+      const { version, issue } = state;
       set({ ...base, status: 'downloading', version, percent: 0 });
       try {
         await native.downloadUpdate();
         set({ ...base, status: 'ready', version });
       } catch (error) {
         console.warn('App update download failed', error);
-        set({ ...base, status: 'available', version, action: 'download', issue: 'download' });
+        // After one retry, offer a manual recovery path instead of a loop.
+        const manual = issue === 'download';
+        set({ ...base, status: 'available', version, action: manual ? 'release' : 'download',
+          issue: manual ? 'manual' : 'download' });
       }
     },
     install() {

@@ -2,6 +2,7 @@ import { ArrowUpRight, Download, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../shared/types';
 import { useLanguage } from './i18n';
+import { platform } from './platform';
 import { Button, Spinner } from './ui';
 
 export function useAppUpdate() {
@@ -24,11 +25,14 @@ export function useAppUpdate() {
 export function UpdateDescription({ update }: { update: UpdateStatus }) {
   const { t } = useLanguage();
   if (update.issue === 'download') return t('Download failed. Try again.');
+  if (update.issue === 'manual') return t('Download failed. Open the release page to update.');
   if (update.issue === 'install') return t('Installation failed. Download from the release page.');
   switch (update.status) {
     case 'available': return t('Version v{version} is available', { version: update.version });
     case 'downloading': return t('Downloading… {percent}%', { percent: update.percent });
-    case 'ready': return t('Download complete. Restart to install.');
+    case 'ready': return platform === 'darwin'
+      ? t('Restart now or install when you quit.')
+      : t('Download complete. Restart to install.');
     case 'installing': return t('Installing update…');
     case 'checking': return t('Checking…');
     case 'current': return t('You’re on the latest stable version.');

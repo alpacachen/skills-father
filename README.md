@@ -55,7 +55,7 @@ Compare the file's SHA-256 digest with `SHA256SUMS` in the same release to check
 
 A working link means the skill is deployed. The agent icons distinguish a native catalog match from an unconfirmed result. A running conversation may still use a cached list.
 
-Skills Father checks GitHub Releases for new versions. On Mac, **View update** opens the release page. Quit Skills Father and replace the copy in Applications with the latest build. On Windows, download and restart from Settings. Your library lives outside the application folder.
+Skills Father checks GitHub Releases for new versions. On macOS and Windows, choose **Download update**, then **Restart and install**. Mac builds from v0.1.3 use Sparkle to verify updates and can also install when you quit. On v0.1.2 or earlier, replace the app in Applications manually once. Your library lives outside the app.
 
 ### Sync your library
 

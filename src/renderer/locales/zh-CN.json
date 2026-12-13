@@ -13,6 +13,8 @@
   "Restart and install": "重启并安装",
   "Downloading… {percent}%": "正在下载… {percent}%",
   "Download complete. Restart to install.": "下载完成，可以重启安装。",
+  "Restart now or install when you quit.": "可立即重启，或退出时安装。",
+  "Download failed. Open the release page to update.": "下载失败，请前往发布页更新。",
   "Installing update…": "正在安装更新…",
   "Download failed. Try again.": "下载失败，请重试。",
   "Installation failed. Download from the release page.": "安装失败，可从发行页手动下载。",

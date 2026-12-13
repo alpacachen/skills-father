@@ -95,7 +95,7 @@ export type ReleaseStatus = { current: string } & (
   | { status: 'unconfigured' | 'no-release' | 'current' }
   | { status: 'available'; version: string; url: string }
 );
-export type UpdateStatus = { current: string; issue?: 'download' | 'install' } & (
+export type UpdateStatus = { current: string; issue?: 'download' | 'install' | 'manual' } & (
   | { status: 'no-release' | 'current' | 'checking' | 'failed' }
   | { status: 'available'; version: string; action: 'download' | 'release' }
   | { status: 'downloading'; version: string; percent: number }

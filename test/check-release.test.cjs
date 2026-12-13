@@ -40,7 +40,7 @@ test('only a successful tag build can publish, with a token scoped to the upload
   assert.deepEqual(workflow.on.push, { tags: ['v*'] });
   assert.equal(workflow.permissions.contents, 'read');
   assert.equal(build.permissions?.contents ?? workflow.permissions.contents, 'read');
-  assert.equal(publish.needs, 'build');
+  assert.deepEqual(publish.needs, ['build', 'sparkle']);
   assert.equal(publish.if, "github.event_name == 'push'");
   assert.equal(publish.permissions.contents, 'write');
   const upload = publish.steps.find((step) => step.run?.includes('gh release upload'));
@@ -68,7 +68,25 @@ test('both release paths use the same owner-only build without signing credentia
   assert.match(win.run, /--win nsis --x64 --arm64 --publish never/);
 });
 
-test('the release links lead to both universal downloads and exclude Mac updater files', () => {
+test('only the isolated tag signing step receives a Sparkle credential', () => {
+  const { sparkle, publish } = workflow.jobs;
+  assert.equal(sparkle.needs, 'build');
+  assert.equal(sparkle.permissions?.contents ?? workflow.permissions.contents, 'read');
+  assert.equal(sparkle.environment, "${{ github.event_name == 'push' && 'sparkle-updates' || 'desktop-build' }}");
+  assert.doesNotMatch(JSON.stringify(sparkle.steps), /npm (ci|install|run)/);
+  const secrets = sparkle.steps.filter(step => JSON.stringify(step).includes('secrets.'));
+  assert.equal(secrets.length, 1);
+  assert.equal(secrets[0].if, "github.event_name == 'push'");
+  assert.equal(secrets[0].env.SPARKLE_PRIVATE_KEY, '${{ secrets.SPARKLE_PRIVATE_KEY }}');
+  assert.match(secrets[0].run, /appcast\.cjs/);
+  assert.ok(sparkle.steps.some(step => step.if === "github.event_name == 'workflow_dispatch'" && step.run?.includes('--rehearse')));
+  const upload = sparkle.steps.find(step => step.with?.name === 'release-sparkle');
+  assert.equal(upload.if, "github.event_name == 'push'");
+  assert.deepEqual(upload.with.path.trim().split('\n'), ['assets/appcast.xml', 'assets/SHA256SUMS.sparkle']);
+  assert.doesNotMatch(JSON.stringify(publish), /SPARKLE_PRIVATE_KEY/);
+});
+
+test('the release includes the signed feed and both universal downloads', () => {
   const { build, publish } = workflow.jobs;
   const paths = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@')).with.path;
   assert.deepEqual(paths.trim().split('\n'), [
@@ -78,5 +96,7 @@ test('the release links lead to both universal downloads and exclude Mac updater
   assert.match(script, /releases\/download\/\$tag\/Skills-Father-\$\{tag#v\}/);
   assert.match(script, /\$base-mac-universal\.dmg/);
   assert.match(script, /\$base-win\.exe/);
+  assert.match(script, /files=\(appcast\.xml latest\.yml/);
+  assert.match(script, /SHA256SUMS\.sparkle/);
   assert.doesNotMatch(script, /latest-mac\.yml|\.zip/);
 });

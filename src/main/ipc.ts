@@ -14,6 +14,7 @@ import { startCli } from './services/cli-server.cjs';
 import { createLibrary } from './services/library.cjs';
 import { githubClientId, releaseRepository } from './services/app-config.cjs';
 import { createAppUpdates, nativeUpdateRepository } from './services/app-updates.cjs';
+import { SparkleUpdater } from './services/sparkle.cjs';
 import { createGitHubBackup } from './services/github-backup.cjs';
 import { latestRelease } from './services/integrations.cjs';
 import { createGitHubNetwork } from './github-network';
@@ -48,11 +49,14 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
     detectedAgents: () => [...detected.keys()],
     trashItem: (file) => shell.trashItem(file),
   });
-  const nativeUpdates = nativeUpdateRepository(app.isPackaged, process.platform, process.resourcesPath) === releaseRepository;
+  const updater = app.isPackaged && process.platform === 'darwin'
+    ? new SparkleUpdater()
+    : nativeUpdateRepository(app.isPackaged, process.platform, process.resourcesPath) === releaseRepository
+      ? autoUpdater : undefined;
   const github = createGitHubNetwork();
   const updates = createAppUpdates({
     findRelease: (repo, current) => latestRelease(repo, current, fetch, github.firstRedirect),
-    current: app.getVersion(), repository: releaseRepository, updater: nativeUpdates ? autoUpdater : undefined,
+    current: app.getVersion(), repository: releaseRepository, updater,
     openExternal: (url) => shell.openExternal(url),
     onChange: (status) => {
       for (const window of BrowserWindow.getAllWindows()) {

@@ -1,6 +1,6 @@
 {
   "name": "skills-father",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "MIT",
   "author": "alpacachen",
@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "check": "node scripts/check-source-language.cjs && npm test && npm run build",
     "test": "node --test",
+    "trial:sparkle": "node scripts/sparkle/trial.cjs",
     "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never",
     "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never",
     "cli": "node skills/skills-father/scripts/skills-father.cjs"
@@ -67,14 +68,25 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "identity": "-",
-      "notarize": false
+      "notarize": false,
+      "extendInfo": {
+        "SUFeedURL": "https://github.com/alpacachen/skills-father/releases/latest/download/appcast.xml",
+        "SUPublicEDKey": "TDYNZ7JDSv+47OQpU0+igxhvr/d8dhTHSV5gfzvI6IM=",
+        "SURequireSignedFeed": true,
+        "SUSignedFeedFailureExpirationInterval": 0,
+        "SUVerifyUpdateBeforeExtraction": true,
+        "SUEnableAutomaticChecks": false,
+        "SUAutomaticallyUpdate": false,
+        "SUEnableSystemProfiling": false
+      }
     },
     "extraResources": [
       {
         "from": "skills/skills-father",
         "to": "skills/skills-father"
       }
-    ]
+    ],
+    "afterSign": "scripts/sparkle/embed.cjs"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"

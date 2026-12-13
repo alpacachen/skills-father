@@ -61,6 +61,7 @@ jobs:
             signature=$(codesign --display --arch "$arch" --verbose=4 "$app" 2>&1)
             grep -Fxq 'Signature=adhoc' <<< "$signature"
           done
+          node scripts/sparkle/verify.cjs "$app"
           hdiutil verify dist/*.dmg
       - name: Build unsigned Windows installers
         if: matrix.platform == 'win'
@@ -83,9 +84,47 @@ jobs:
             dist/latest.yml
             dist/SHA256SUMS.${{ matrix.platform }}
 
+  sparkle:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 15
+    # Only owner-created version tags can access the Sparkle environment.
+    # A manual run exercises the same signing code with a disposable key.
+    environment: ${{ github.event_name == 'push' && 'sparkle-updates' || 'desktop-build' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/sparkle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-mac
+          path: assets
+      - name: Verify pinned Sparkle distribution
+        run: node scripts/sparkle/sdk.cjs "$RUNNER_TEMP"
+      - name: Rehearse signing with a temporary key
+        if: github.event_name == 'workflow_dispatch'
+        run: node scripts/sparkle/appcast.cjs assets "$RUNNER_TEMP/sparkle" --rehearse
+      - name: Sign and verify the release DMG and appcast
+        if: github.event_name == 'push'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: node scripts/sparkle/appcast.cjs assets "$RUNNER_TEMP/sparkle"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: release-sparkle
+          if-no-files-found: error
+          path: |
+            assets/appcast.xml
+            assets/SHA256SUMS.sparkle
+
   publish:
     if: github.event_name == 'push'
-    needs: build
+    needs: [build, sparkle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -104,11 +143,11 @@ jobs:
           cd assets
           # Check the merged download against both verified builds before touching a release.
           shopt -s nullglob
-          files=(latest.yml *.exe *.dmg *.exe.blockmap)
-          test "${#files[@]}" -eq 8
+          files=(appcast.xml latest.yml *.exe *.dmg *.exe.blockmap)
+          test "${#files[@]}" -eq 9
           export LC_ALL=C
           sha256sum "${files[@]}" | sort > SHA256SUMS
-          sort SHA256SUMS.mac SHA256SUMS.win | diff -u - SHA256SUMS
+          sort SHA256SUMS.mac SHA256SUMS.win SHA256SUMS.sparkle | diff -u - SHA256SUMS
           tag="$GITHUB_REF_NAME"
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$draft" != "true" ]]; then
@@ -119,9 +158,9 @@ jobs:
             base="https://github.com/$GH_REPO/releases/download/$tag/Skills-Father-${tag#v}"
             notes="**[Download for macOS]($base-mac-universal.dmg)** (Apple silicon and Intel) · **[Download for Windows]($base-win.exe)** (x64 and ARM64)
 
-          **Mac:** Drag Skills Father to Applications and open it there. This build uses an ad-hoc signature without Apple notarization. If macOS cannot verify the developer, check the source before choosing [Open Anyway](https://support.apple.com/102445) in System Settings → Privacy & Security.
+          **Mac** — Drag Skills Father to Applications and open it there. Upgrade from v0.1.2 or earlier manually once. Starting with v0.1.3, future updates download and install inside the app. This build uses an ad-hoc signature without Apple notarization. If macOS cannot verify the developer, check the source before choosing [Open Anyway](https://support.apple.com/102445) in System Settings → Privacy & Security.
 
-          **Windows:** Run the installer. Windows may warn about an unknown publisher because the installer is unsigned. Check the source before continuing.
+          **Windows** — Run the installer. Windows may warn about an unknown publisher because the installer is unsigned. Check the source before continuing.
 
           [Installation guide](https://github.com/$GH_REPO/blob/$tag/README.md#install) · [Chinese guide](https://github.com/$GH_REPO/blob/$tag/README.zh-CN.md)"
             gh release create "$tag" --verify-tag --draft --title "Skills Father $tag" --generate-notes --notes "$notes"

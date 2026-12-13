@@ -6,7 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { createAppUpdates, nativeUpdateRepository } = require('../src/main/services/app-updates.cjs');
 
-test('only packaged Windows builds use native updates from an HTTPS GitHub feed', async (t) => {
+test('only packaged Windows builds use the electron-updater GitHub feed', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-father-feed-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const feed = path.join(dir, 'app-update.yml');
@@ -89,7 +89,7 @@ test('a missing native manifest uses the manual release page', async (t) => {
   assert.equal(service.status().action, 'release');
 });
 
-test('macOS and development builds offer the release page without a native download or install', async () => {
+test('builds without a native updater offer the release page without a native download or install', async () => {
   const urls = [];
   const service = createAppUpdates({ current: '0.1.1', repository: 'owner/project', onChange: () => {},
     openExternal: async (url) => urls.push(url),
