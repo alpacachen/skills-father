@@ -51,6 +51,16 @@
   font-size: var(--type-small);
 }
 
+.sync-permissions {
+  margin: 0 var(--sync-padding);
+  padding: 14px 0;
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-soft);
+  font-size: var(--type-small);
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
 .backup-facts {
   display: grid;
   grid-template-columns: 1fr 0.85fr 1fr;

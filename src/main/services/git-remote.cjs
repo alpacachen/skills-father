@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const git = require('isomorphic-git');
-const { GitHubAuthorizationError } = require('./github-client.cjs');
+const { checkResponse } = require('./github-client.cjs');
 
 function gitHttp(base, token, request) {
   const endpoints = new Set(['upload', 'receive'].flatMap((service) => [
@@ -16,8 +16,7 @@ function gitHttp(base, token, request) {
         redirect: 'error', signal: AbortSignal.timeout(180_000),
         ...(body && { body: Buffer.concat(await Array.fromAsync(body)) }),
       });
-      if (response.status === 401) throw new GitHubAuthorizationError();
-      if (!response.ok) throw new Error(`GitHub request failed (HTTP ${response.status}).`);
+      checkResponse(response);
       return {
         url, method, headers: Object.fromEntries(response.headers),
         statusCode: response.status, statusMessage: response.statusText,

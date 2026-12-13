@@ -108,6 +108,7 @@ export type BackupStatus = {
   login: string | null;
   repository: string;
   lastSync: string | null;
+  retryAt?: number | null;
   pendingAgents: string[];
   history: SyncEvent[];
   review: SyncReview | null;
@@ -147,6 +148,7 @@ export interface DesktopApi extends WorkspaceApi {
   downloadUpdate(): Promise<void>;
   installUpdate(): Promise<void>;
   openRelease(): Promise<void>;
+  openFeedback(agent?: string): Promise<void>;
   backupStatus(): Promise<BackupStatus>;
   beginBackupLogin(): Promise<BackupStatus>;
   cancelBackupLogin(): Promise<BackupStatus>;

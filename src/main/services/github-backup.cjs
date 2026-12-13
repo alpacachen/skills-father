@@ -2,16 +2,20 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { readJson, writeJson } = require('./json-store.cjs');
 const { clientPattern } = require('./app-config.cjs');
-const { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError } = require('./github-client.cjs');
+const { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError, withNetworkErrors } = require('./github-client.cjs');
 const { issueCredentials, hasCredentials, readConnection } = require('./github-credentials.cjs');
 const { includesPath } = require('./deployment.cjs');
 const { syncLibrary } = require('./library-sync.cjs');
 const { safeSyncMessage } = require('./sensitive.cjs');
 
 const repository = 'skills-father-backup';
-const syncInterval = 5 * 60 * 1000;
+const syncInterval = 5 * 60 * 60 * 1000;
+const retryDelays = [1, 5, 15].map((minutes) => minutes * 60_000);
 
-function createGitHubBackup({ directory, library, clientId, installedAgents, onRestore = () => {}, onStatusChanged = () => {}, request = fetch }) {
+function createGitHubBackup({
+  directory, library, clientId, installedAgents, request = fetch,
+  onRestore = () => {}, onStatusChanged = () => {}, onRetry = (_delay) => {},
+}) {
   const stateFile = path.join(directory, 'github-backup.json');
   const { api, oauth } = createGitHubClient(request);
   const configured = typeof clientId === 'string' && clientPattern.test(clientId);
@@ -20,6 +24,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
   let notice = null;
   let reauthorizationRequired = false;
   let review = null;
+  let retry = null;
   let statusRevision = 0;
   const historyFile = path.join(directory, 'github-sync-history.json');
 
@@ -79,6 +84,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       token, request, pinned: connection.remoteSha, beforePush: verifiedRepository, onRestore,
     });
     review = result.review || null;
+    retry = null;
     if (review) {
       await record(connection, { kind: 'review', conflicts: review.summary.conflicts, flagged: review.summary.flagged });
       publishStatus();
@@ -117,6 +123,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
     await writeJson(stateFile, connection);
     reauthorizationRequired = false;
     review = null;
+    retry = null;
     await sync(connection, token);
   }
 
@@ -181,15 +188,29 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
     try {
       connection = await readConnection(stateFile);
       if (!hasCredentials(connection)) return;
-      if (auto && (!connection.gitHead || reauthorizationRequired || (connection.lastSync && Date.now() - Date.parse(connection.lastSync) < syncInterval))) return;
+      if (auto) {
+        if (!connection.gitHead || reauthorizationRequired) return;
+        // Restarting close to the deadline must not postpone the check by a full interval.
+        const remaining = (retry?.at ?? Date.parse(connection.lastSync) + syncInterval) - Date.now();
+        if (remaining > 0) return Math.min(remaining, syncInterval);
+      }
       notice = null;
       const token = await accessToken(connection);
-      await sync(connection, token, approval);
+      await withNetworkErrors(() => sync(connection, token, approval));
     } catch (error) {
       if (error instanceof GitHubAuthorizationError) reauthorizationRequired = true;
+      // Retry a fresh transaction. Never replay an approval, login or first upload.
+      const attempt = auto ? retry?.attempt ?? 0 : 0;
+      retry = null;
+      if (error instanceof GitHubNetworkError && connection?.gitHead && !review && !approval && !reauthorizationRequired) {
+        const delay = retryDelays[attempt] ?? syncInterval;
+        retry = { at: Date.now() + delay, attempt: attempt < retryDelays.length ? attempt + 1 : 0 };
+        if (!auto) onRetry(delay);
+      }
       notice = { kind: 'error', text: safeSyncMessage(error) };
       await record(connection, { kind: 'error', error: notice.text });
       publishStatus();
+      if (retry) return Math.max(1, retry.at - Date.now());
     } finally {
       work = null;
     }
@@ -217,7 +238,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       configured, reauthorizationRequired: reauthorizationRequired || (!!connection && !hasCredentials(connection)),
       needsFirstSync: !!connection && !connection.gitHead,
       login: connection?.login || null, repository,
-      lastSync: connection?.lastSync || null, pendingAgents: connection?.pendingAgents || [],
+      lastSync: connection?.lastSync || null, retryAt: retry?.at ?? null, pendingAgents: connection?.pendingAgents || [],
       device: flow?.deviceCode ? { code: flow.userCode, expires: flow.expires } : null,
       working: flow && !flow.deviceCode ? 'authorizing' : work,
       notice,
@@ -256,7 +277,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       if (work) throw new Error('Wait for sync to finish before disconnecting.');
       work = 'disconnecting';
       stopLogin();
-      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; reauthorizationRequired = false; publishStatus(); }
+      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; retry = null; reauthorizationRequired = false; publishStatus(); }
       finally { work = null; }
       return status();
     },
@@ -279,7 +300,7 @@ function createGitHubBackup({ directory, library, clientId, installedAgents, onR
       await synchronize(false, { proof: pending.proof, choices, includeSensitive });
       return status();
     },
-    tick: () => synchronize(true),
+    async tick() { return (await synchronize(true)) ?? syncInterval; },
   };
 }
 

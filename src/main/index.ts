@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, screen, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, nativeTheme, powerMonitor, screen, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { registerIpc } from './ipc';
@@ -70,14 +70,24 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   void app.whenReady().then(() => {
     if (developmentIcon) app.dock?.setIcon(developmentIcon);
-    const ipc = registerIpc(isTrusted);
+    const ipc = registerIpc(isTrusted, scheduleSync);
     const openWindow = () => createWindow(ipc.closeWindow);
     openWindow();
+    let nextSync: NodeJS.Timeout | undefined;
+    function scheduleSync(delay: number) {
+      clearTimeout(nextSync);
+      nextSync = setTimeout(syncLibrary, delay).unref();
+    }
     const syncLibrary = async () => {
-      await ipc.tickBackup();
-      setTimeout(syncLibrary, 5 * 60 * 1000).unref();
+      clearTimeout(nextSync);
+      nextSync = undefined;
+      scheduleSync(await ipc.tickBackup());
     };
     void syncLibrary();
+    // A sleeping computer can miss a deadline. Only reschedule an idle timer.
+    powerMonitor.on('resume', () => {
+      if (nextSync) void syncLibrary();
+    });
 
     app.on('activate', () => {
       if (!mainWindow) openWindow();

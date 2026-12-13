@@ -46,7 +46,8 @@
   fill: var(--amber);
 }
 
-.undo-preset {
+.undo-preset,
+.first-preset {
   position: fixed;
   bottom: 24px;
   left: 50%;
@@ -65,6 +66,25 @@
 
 .undo-preset .btn {
   color: var(--accent-text);
+}
+
+.first-preset {
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  gap: 10px;
+}
+
+.first-preset > svg {
+  flex-shrink: 0;
+  color: var(--success);
+}
+
+.first-preset strong {
+  font-weight: 500;
+  max-width: 35vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .market-more {

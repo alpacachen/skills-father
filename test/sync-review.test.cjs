@@ -9,7 +9,7 @@ const { createLibrary } = require('../src/main/services/library.cjs');
 const { createGitHubBackup } = require('../src/main/services/github-backup.cjs');
 const { issueCredentials } = require('../src/main/services/github-credentials.cjs');
 
-async function scenario(t) {
+async function scenario(t, { failure = () => null, onRetry } = {}) {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-review-'));
   t.after(() => fs.rm(folder, { force: true, recursive: true }));
   const remote = await gitServer(folder);
@@ -31,8 +31,10 @@ async function scenario(t) {
       login: 'sample', repositoryId: 55, ...issueCredentials(clientId, { access_token: 'fixture' }),
     }), { flag: 'wx' }).catch((error) => { if (error.code !== 'EEXIST') throw error; });
     const backup = createGitHubBackup({
-      directory: home, library, clientId, installedAgents: async () => ['codex'],
+      directory: home, library, clientId, onRetry, installedAgents: async () => ['codex'],
       request: async (url, options) => {
+        const error = failure(url);
+        if (error) return error;
         if (!url.includes('.git/')) return Response.json({ private: true, id: 55, default_branch: 'main' });
         if (url.endsWith('/git-receive-pack')) pushes++;
         return remote.request(url, options);
@@ -42,6 +44,108 @@ async function scenario(t) {
   };
   return { folder, remote, create, pushes: () => pushes };
 }
+
+test('automatic sync waits five hours from the last success across restarts and manual syncs', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const hour = 60 * 60 * 1000;
+  const { create, pushes } = await scenario(t);
+  const { backup, file } = await create('timer');
+  await fs.writeFile(file('notes'), 'first');
+  assert.equal(await backup.tick(), 5 * hour);
+  assert.equal(pushes(), 0);
+  const first = await backup.sync();
+  await backup.approve(first.review.token, []);
+  assert.equal(pushes(), 1);
+
+  await fs.writeFile(file('notes'), 'second');
+  t.mock.timers.tick(4 * hour);
+  const restarted = (await create('timer')).backup;
+  assert.equal(await restarted.tick(), hour);
+  assert.equal(pushes(), 1);
+  t.mock.timers.tick(hour - 1);
+  assert.equal(await restarted.tick(), 1);
+  t.mock.timers.tick(1);
+  assert.equal(await restarted.tick(), 5 * hour);
+  assert.equal(pushes(), 2);
+
+  t.mock.timers.tick(hour);
+  await fs.writeFile(file('notes'), 'manual');
+  assert.equal((await restarted.sync()).notice.kind, 'success');
+  assert.equal(pushes(), 3);
+  t.mock.timers.tick(4 * hour);
+  assert.equal(await restarted.tick(), hour);
+  await fs.writeFile(file('notes'), 'after sleep');
+  t.mock.timers.tick(10 * hour);
+  assert.equal(await restarted.tick(), 5 * hour);
+  assert.equal(pushes(), 4);
+  assert.equal(await restarted.tick(), 5 * hour);
+  assert.equal(pushes(), 4);
+});
+
+test('temporary sync failures retry after 1, 5 and 15 minutes, then return to the five-hour interval', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const minute = 60_000;
+  const normal = 300 * minute;
+  let offline = false;
+  let requests = 0;
+  const { create, pushes } = await scenario(t, { failure: () => {
+    requests++;
+    if (offline) return new Response(null, { status: 503 });
+  } });
+  const { backup, file } = await create('timed');
+  await fs.writeFile(file('notes'), 'initial');
+  const first = await backup.sync();
+  const { lastSync } = await backup.approve(first.review.token, []);
+  await fs.writeFile(file('notes'), 'pending');
+  t.mock.timers.tick(normal);
+  offline = true;
+  for (const delay of [minute, 5 * minute, 15 * minute, normal]) {
+    assert.equal(await backup.tick(), delay);
+    const status = await backup.status();
+    assert.equal(status.retryAt, Date.now() + delay);
+    assert.equal(status.lastSync, lastSync);
+    const count = requests;
+    t.mock.timers.tick(delay - 1);
+    assert.equal(await backup.tick(), 1);
+    assert.equal(requests, count);
+    t.mock.timers.tick(1);
+  }
+  offline = false;
+  assert.equal(await backup.tick(), normal);
+  assert.equal((await backup.status()).retryAt, null);
+  assert.equal(pushes(), 2);
+});
+
+test('manual Git transport failures reschedule the timer but sign-in and initial uploads never retry unattended', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const scheduled = [];
+  let failure = 'offline';
+  const { create } = await scenario(t, {
+    onRetry: (delay) => scheduled.push(delay),
+    failure: (url) => {
+      if (failure === 'offline' && url.includes('.git/')) throw new TypeError('fetch failed');
+      if (failure === 'unauthorized') return new Response(null, { status: 401 });
+    },
+  });
+  const { backup, file } = await create('manual');
+  await fs.writeFile(file('notes'), 'initial');
+  assert.equal((await backup.sync()).retryAt, null);
+  failure = null;
+  const first = await backup.sync();
+  await backup.approve(first.review.token, []);
+  failure = 'offline';
+  assert.equal((await backup.sync()).retryAt, Date.now() + 60_000);
+  assert.deepEqual(scheduled, [60_000]);
+  failure = null;
+  t.mock.timers.tick(60_000);
+  await backup.tick();
+  assert.equal((await backup.status()).notice.kind, 'success');
+  failure = 'unauthorized';
+  const status = await backup.sync();
+  assert.equal(status.reauthorizationRequired, true);
+  assert.equal(status.retryAt, null);
+  assert.deepEqual(scheduled, [60_000]);
+});
 
 test('first upload covers dotfiles and ignored files; approvals expire after edits; new credential-like files pause scheduled sync', async (t) => {
   const { remote, create, pushes } = await scenario(t);

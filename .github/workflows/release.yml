@@ -156,13 +156,13 @@ jobs:
             fi
           else
             base="https://github.com/$GH_REPO/releases/download/$tag/Skills-Father-${tag#v}"
-            notes="**[Download for macOS]($base-mac-universal.dmg)** (Apple silicon and Intel) · **[Download for Windows]($base-win.exe)** (x64 and ARM64)
+            notes="**[Download for macOS 13+]($base-mac-universal.dmg)** (Apple silicon and Intel) · **[Download for Windows]($base-win.exe)** (x64 and ARM64)
+
+          [First launch](https://github.com/$GH_REPO/blob/$tag/README.md#install) · [Chinese installation guide](https://github.com/$GH_REPO/blob/$tag/README.zh-CN.md#%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85) · [Report an issue](https://github.com/$GH_REPO/issues)
 
           **Mac** — Drag Skills Father to Applications and open it there. Upgrade from v0.1.2 or earlier manually once. Starting with v0.1.3, future updates download and install inside the app. This build uses an ad-hoc signature without Apple notarization. If macOS cannot verify the developer, check the source before choosing [Open Anyway](https://support.apple.com/102445) in System Settings → Privacy & Security.
 
-          **Windows** — Run the installer. Windows may warn about an unknown publisher because the installer is unsigned. Check the source before continuing.
-
-          [Installation guide](https://github.com/$GH_REPO/blob/$tag/README.md#install) · [Chinese guide](https://github.com/$GH_REPO/blob/$tag/README.zh-CN.md)"
+          **Windows** — Run the installer. Windows may warn about an unknown publisher because the installer is unsigned. Check the source before continuing."
             gh release create "$tag" --verify-tag --draft --title "Skills Father $tag" --generate-notes --notes "$notes"
           fi
           gh release upload "$tag" "${files[@]}" SHA256SUMS --clobber

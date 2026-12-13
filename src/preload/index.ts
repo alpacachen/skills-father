@@ -75,6 +75,7 @@ const api: DesktopApi = {
   downloadUpdate: () => invoke('downloadUpdate'),
   installUpdate: () => invoke('installUpdate'),
   openRelease: () => invoke('openRelease'),
+  openFeedback: (agent) => invoke('openFeedback', agent),
   onSyncStatusChanged(handler) {
     const listener = () => handler();
     ipcRenderer.on(notifications.syncStatusChanged, listener);

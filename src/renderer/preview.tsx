@@ -244,6 +244,7 @@ window.skillsFather = {
   },
   installUpdate: async () => { setUpdate({ ...exampleUpdate, status: 'installing' }); },
   openRelease: () => delay(200).then(() => {}),
+  openFeedback: async () => {},
   backupStatus: () => delay(400).then(() => exampleSync),
   beginBackupLogin: async () => ({ ...exampleSync, login: null, device: { code: 'ABCD-1234', expires: 0 } }),
   cancelBackupLogin: async () => ({ ...exampleSync, login: null }),

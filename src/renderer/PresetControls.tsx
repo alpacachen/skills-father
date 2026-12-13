@@ -206,8 +206,8 @@ export function ManageTags({ state, onSaved }: { state: Library; onSaved: Update
   );
 }
 
-export function PresetPanel({ state, agent, onSaved, deployed }: {
-  state: Library; agent: Agent; onSaved: UpdateLibrary; deployed?: string[];
+export function PresetPanel({ state, agent, onSaved, deployed, start }: {
+  state: Library; agent: Agent; onSaved: UpdateLibrary; deployed?: string[]; start: ReactNode;
 }) {
   const { t, language, tagName } = useLanguage();
   const [working, setWorking] = useState<string | null>(null);
@@ -267,7 +267,7 @@ export function PresetPanel({ state, agent, onSaved, deployed }: {
     <section className="presets" aria-labelledby="presets-title">
       <h2 className="presets__title" id="presets-title">{t('Presets')}</h2>
       {!groups.length ? (
-        <p className="presets__hint">{t('Add skills to a preset in the library.')}</p>
+        start
       ) : (
         <ul className="presets__list">
           {groups.map((tag) => {
@@ -282,6 +282,7 @@ export function PresetPanel({ state, agent, onSaved, deployed }: {
                 <button
                   type="button"
                   className="preset-chip"
+                  data-preset={tag.id}
                   title={pending ? t('Some skills have not been deployed') : toggle}
                   aria-label={name}
                   aria-pressed={!!enabled}

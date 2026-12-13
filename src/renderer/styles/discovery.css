@@ -374,8 +374,28 @@
   color: var(--text);
 }
 
-.presets__hint {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--type-small);
+.preset-chip:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.start-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.welcome {
+  padding-top: clamp(60px, 22vh, 240px);
+}
+
+.welcome strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.welcome .start-actions {
+  justify-content: center;
+  margin-top: 12px;
 }

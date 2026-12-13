@@ -19,7 +19,7 @@ type Action = 'authorizing' | 'syncing' | 'busy';
 function syncSchedule(status: BackupStatus) {
   if (status.reauthorizationRequired) return 'Reconnect to resume';
   if (status.review) return 'Paused for review';
-  return status.needsFirstSync ? 'After first sync' : 'Every 5 minutes while open';
+  return status.needsFirstSync ? 'After first sync' : 'Every 5 hours while open';
 }
 
 export function BackupPanel({ library, agents }: {
@@ -106,6 +106,11 @@ export function BackupPanel({ library, agents }: {
           )}
         </div>
 
+        {canConnect && (
+          <p className="sync-permissions">
+            {t('Sync is optional. GitHub’s repo permission can include your other private repositories. Your token is stored in plain text on this device, outside the synced library.')}
+          </p>
+        )}
         {status.device ? (
           <div className="device-box">
             <h2>{t('Enter your device code')}</h2>
@@ -127,7 +132,9 @@ export function BackupPanel({ library, agents }: {
             <dl className="backup-facts">
               <div><dt>{t('Last synced')}</dt><dd>{status.lastSync ? new Date(status.lastSync).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' }) : t('Never')}</dd></div>
               <div><dt>{t('Skills on this device')}</dt><dd>{library ? skillCount(library.skills.length) : '—'}</dd></div>
-              <div><dt>{t('Auto sync')}</dt><dd>{t(syncSchedule(status))}</dd></div>
+              <div><dt>{t('Auto sync')}</dt><dd>{status.retryAt && !status.reauthorizationRequired && !status.review
+                ? t('Retry at {time}', { time: new Date(status.retryAt).toLocaleTimeString(language, { timeStyle: 'short' }) })
+                : t(syncSchedule(status))}</dd></div>
             </dl>
             {status.review && !status.reauthorizationRequired && (
               <div className="sync-attention">
@@ -164,9 +171,6 @@ export function BackupPanel({ library, agents }: {
         </p>
       )}
       {status && !status.configured && !status.login && <p className="backup-note">{t('GitHub sync is unavailable in this build.')}</p>}
-      {canConnect && library && !library.skills.length && !status.login && !blocked && (
-        <p className="backup-note">{t('Sign in on another device to sync the same library.')}</p>
-      )}
       {status?.login && <SyncHistory history={status.history} open={(id) => void run(() => window.skillsFather.openSyncCopies(id))} />}
       {reviewing && status?.review && <SyncApproval key={status.review.token} review={status.review} busy={blocked}
         close={() => setReviewing(false)} error={noticeTone === 'error' ? notice : undefined}

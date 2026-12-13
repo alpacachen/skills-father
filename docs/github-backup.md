@@ -59,7 +59,9 @@ The main process ties approval to the repository identity, both Git tips and man
 
 ## Normal sync
 
-After the first successful sync the application checks for changes every five minutes while open. **Sync now** uses the same transaction. The app bundles its Git client. The integration tests use command-line Git to emulate a local remote.
+After the first successful sync the application checks for changes every five hours while running. Startup and wake use the time remaining since the last successful sync. An overdue check runs once. **Sync now** bypasses the interval and resets it on success. A pending review or expired authorization pauses automatic sync. The app bundles its Git client. The integration tests use command-line Git to emulate a local remote.
+
+After a transport timeout, connection failure, HTTP 408 or 5xx response on an established library, retry a fresh sync after 1, 5 and 15 minutes, then wait five hours. The retry deadline is in memory. Waking early preserves the deadline. A successful manual sync cancels backoff. Never retry an initial upload, authorization, review approval or local validation error on this schedule.
 
 1. Fetch outside the library mutation queue. Check the configured origin, the branch and the Git index.
 2. Under the library lock, compare the worktree and upstream files against their common ancestor by Git object ID and file mode. File additions, changes and deletions on distinct paths merge automatically.

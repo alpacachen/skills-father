@@ -7,10 +7,11 @@
 <p align="center">Skill 只装一次，按预设分给不同的 Coding Agent。</p>
 
 <p align="center">
-  <a href="https://github.com/alpacachen/skills-father/releases">版本发布</a>
+  <a href="https://github.com/alpacachen/skills-father/releases/latest"><strong>下载 macOS 13+ / Windows 版</strong></a>
+  · <a href="#下载安装">首次安装</a>
+  · <a href="https://github.com/alpacachen/skills-father/issues">反馈问题</a>
+  · <a href="LICENSE">MIT</a>
   · <a href="README.md">English</a>
-  · <a href="docs/architecture.md">架构</a>
-  · <a href="LICENSE">MIT 许可证</a>
 </p>
 
 <p align="center">
@@ -31,11 +32,11 @@
 
 ## 下载安装
 
-打开 [GitHub Releases](https://github.com/alpacachen/skills-father/releases)，在最新版本顶部选择系统即可，无需另装 Node.js。如果暂时还没有版本，可以[从源码启动](#本地开发)。
+打开[最新版下载页](https://github.com/alpacachen/skills-father/releases/latest)，在页面顶部选择系统即可。管理本机技能无需登录 GitHub，也无需另装 Node.js。
 
 | 系统 | 安装方法 |
 | --- | --- |
-| macOS，Apple 芯片和 Intel | 打开以 `mac-universal.dmg` 结尾的文件，把 Skills Father 拖进「应用程序」，再从那里打开。 |
+| macOS 13 及以上，Apple 芯片和 Intel | 打开以 `mac-universal.dmg` 结尾的文件，把 Skills Father 拖进「应用程序」，再从那里打开。 |
 | Windows，x64 和 ARM64 | 运行以 `win.exe` 结尾的通用安装包。知道芯片型号时，也可以选择体积较小的 `win-x64.exe` 或 `win-arm64.exe`。 |
 
 **Mac 首次打开**　应用使用临时签名，未经过 Apple 公证。如果系统提示无法验证开发者，确认下载来源可信后，前往「系统设置 → 隐私与安全性 → [仍要打开](https://support.apple.com/zh-cn/102445)」。如果系统报告恶意软件或文件损坏，请停止安装。
@@ -46,9 +47,11 @@
 
 ## 快速开始
 
-1. 在「技能库」里选择「整理本机」，或在「技能市场」粘贴仓库地址。
+1. 从「技能市场」挑选技能、导入文件夹，或在「技能库」里选择「整理本机」。还没安装 Agent 也可以先建库。
 2. 勾选技能，选择一个预设。确认原文件的去向及受影响的 Agent，再导入。
-3. 在侧栏选择 Agent，启用预设。之后往这个预设添加技能，链接也会自动更新。
+3. 首次入库后，选择 Agent，点「去启用预设」，再点击高亮的预设即可启用。也可以随时从侧栏进入 Agent 页面操作。之后往这个预设添加技能，链接会自动更新。
+
+遇到问题时，点击「设置 → 反馈问题」。应用会在 GitHub 打开一份草稿，填入应用版本、系统和当前页面的 Agent 名称。提交前请检查并移除私人信息。
 
 链接已创建只能说明部署成功。点击卡片上的 Agent 图标，可以查看哪些 Agent 的原生清单已识别该技能。已打开的会话有时还会使用缓存。
 
@@ -60,7 +63,9 @@ Mac 和 Windows 都可以直接点击「下载更新」，再选择「重启并�
 
 GitHub 令牌以明文保存在本机应用数据目录中，不随技能库同步。点击「解除绑定」会删除本机令牌。使用 v0.1.3 或更早版本绑定过的设备，各需点击一次「重新绑定 GitHub」恢复同步。
 
-点击侧栏的「GitHub 同步」并绑定账号。「打开技能目录」会打开 Git 工作区，每个技能的入口文件都在 `<技能名>/SKILL.md`。首次上传前会列出变更，包含隐藏文件和被 `.gitignore` 忽略的文件。请将密钥移出目录后重新扫描。首次同步成功后，应用运行期间每 5 分钟检查一次变更。
+点击侧栏的「GitHub 同步」并绑定账号。「打开技能目录」会打开 Git 工作区，每个技能的入口文件都在 `<技能名>/SKILL.md`。首次上传前会列出变更，包含隐藏文件和被 `.gitignore` 忽略的文件。请将密钥移出目录后重新扫描。
+
+从上次同步成功算起，应用运行时每 5 小时自动同步一次。错过同步时间后，下次启动或唤醒电脑时会补一次。遇到临时网络故障时，会依次等待 1、5、15 分钟重试。换电脑前，建议先在原电脑点「立即同步」，成功后再到另一台电脑同步。
 
 已启用预设、本机未检测到的 Agent 会列在侧栏下方。你可以在这里修改共享预设，安装 Agent 后，下次同步会自动应用。只放在 Agent 自己目录里的本地技能不会同步。
 
@@ -69,6 +74,8 @@ GitHub 令牌以明文保存在本机应用数据目录中，不随技能库同�
 保持桌面应用开启，在「技能市场 → 导入」中安装 Skills Father 官方技能，再给 Agent 启用相应预设。内置命令行工具需要 Node.js，源码目录下也可以直接运行 `npm run cli -- list`。Agent 可以检查重复技能、预览预设变更，写入时还需要单独执行 `apply`。详见[工作流和命令行示例](docs/workflows.md)。
 
 ## 本地开发
+
+[架构说明](docs/architecture.md) · [版本记录](https://github.com/alpacachen/skills-father/releases)
 
 请使用 Node.js 24 的近期版本（24.15 或更高），与 CI 保持一致。
 

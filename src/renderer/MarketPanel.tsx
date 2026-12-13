@@ -34,6 +34,7 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [filters, setFilters] = useState<Partial<Record<MarketSource, MarketOptions>>>({});
+  const [categoryRevision, setCategoryRevision] = useState(0);
   const [categories, setCategories] = useState<{ source: MarketSource; items: MarketCategory[]; failed?: boolean }>();
   const skillHub = source === 'skillhub';
   const category = filters[source]?.category ?? '';
@@ -67,7 +68,7 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
       () => { if (current) setCategories({ source, items: [], failed: true }); },
     );
     return () => { current = false; };
-  }, [active, source]);
+  }, [active, source, revision, categoryRevision]);
 
   useEffect(() => {
     if (!active || needsMore || onlySaved || direct || isRepository(query)) return;
@@ -160,18 +161,27 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
             </label>
           </>
         )}
-        <label className="select category-select">
-          <ListFilter size={15} aria-hidden="true" />
-          <span className="sr-only">{t(skillHub ? 'Category' : 'Curated topics')}</span>
-          <select value={category} disabled={!categoryList?.items.length} onChange={(event) => {
-            const next = event.target.value;
-            setFilters((previous) => ({ ...previous, [source]: { sort: selectedSort ?? 'default', category: next } }));
+        {categoryList?.failed ? (
+          <Button variant="ghost" size="sm" disabled={!!current?.failed} onClick={() => {
+            setCategories(undefined);
+            setCategoryRevision((value) => value + 1);
           }}>
-            <option value="">{t(categoryList?.failed ? 'Couldn’t load categories' : skillHub ? 'All categories' : 'All topics')}</option>
-            {categoryList?.items.map((item) => <option key={item.id} value={item.id}>{categoryName(item)}</option>)}
-          </select>
-          <ChevronDown size={13} aria-hidden="true" />
-        </label>
+            {t('Couldn’t load categories')} · {t('Retry')}
+          </Button>
+        ) : (
+          <label className="select category-select">
+            <ListFilter size={15} aria-hidden="true" />
+            <span className="sr-only">{t(skillHub ? 'Category' : 'Curated topics')}</span>
+            <select value={category} disabled={!categoryList?.items.length} onChange={(event) => {
+              const next = event.target.value;
+              setFilters((previous) => ({ ...previous, [source]: { sort: selectedSort ?? 'default', category: next } }));
+            }}>
+              <option value="">{t(skillHub ? 'All categories' : 'All topics')}</option>
+              {categoryList?.items.map((item) => <option key={item.id} value={item.id}>{categoryName(item)}</option>)}
+            </select>
+            <ChevronDown size={13} aria-hidden="true" />
+          </label>
+        )}
       </div>}
 
       {query && current && !current.failed && (

@@ -8,6 +8,14 @@ class GitHubAuthorizationError extends Error {
 
 class GitHubNetworkError extends Error {}
 
+function checkResponse(response) {
+  if (response.ok) return;
+  if (response.status === 401) throw new GitHubAuthorizationError();
+  const message = `GitHub request failed (HTTP ${response.status}).`;
+  if (response.status === 408 || response.status >= 500) throw new GitHubNetworkError(message);
+  throw new Error(message);
+}
+
 async function withNetworkErrors(operation) {
   try {
     return await operation();
@@ -34,8 +42,7 @@ function createGitHubClient(request = fetch) {
         ...(body && { body: JSON.stringify(body) }),
       }));
       if (nullable && response.status === 404) return null;
-      if (response.status === 401) throw new GitHubAuthorizationError();
-      if (!response.ok) throw new Error(`GitHub request failed (HTTP ${response.status}).`);
+      checkResponse(response);
       return response;
     },
     async oauth(endpoint, fields, signal) {
@@ -52,4 +59,4 @@ function createGitHubClient(request = fetch) {
   };
 }
 
-module.exports = { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError };
+module.exports = { createGitHubClient, GitHubAuthorizationError, GitHubNetworkError, checkResponse, withNetworkErrors };

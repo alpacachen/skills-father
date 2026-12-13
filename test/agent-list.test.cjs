@@ -6,6 +6,18 @@ const local = { id: 'opencode', name: 'OpenCode', location: 'fixture', supportsP
 const presets = { opencode: { review: ['one'] }, minimax: { design: [] }, codex: { review: ['one'] }, cursor: {} };
 const library = { presets, configuredAgents: configuredAgents(presets), deployed: {} };
 
+test('only the first import into an unused preset suggests activation', async () => {
+  const { firstPreset } = await import('../src/renderer/agentList.mts');
+  const empty = { skills: [], presets: {} };
+  const next = { skills: [{ tags: ['review'] }, { tags: ['review'] }], presets: {} };
+  assert.equal(firstPreset(empty, next), 'review');
+  assert.equal(firstPreset(null, next), null);
+  assert.equal(firstPreset(empty, empty), null);
+  assert.equal(firstPreset(next, next), null);
+  assert.equal(firstPreset(empty, { ...next, presets }), null);
+  assert.equal(firstPreset(empty, { ...next, skills: [...next.skills, { tags: ['design'] }] }), null);
+});
+
 test('sidebar distinguishes an empty enabled preset from an agent with no presets', async () => {
   const { agentList } = await import('../src/renderer/agentList.mts');
   assert.deepEqual(agentList(null, library), []);

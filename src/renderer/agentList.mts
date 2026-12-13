@@ -9,6 +9,15 @@ export function agentList(detected: Agent[] | null, library: Library | null): Ag
     .map((agent) => ({ ...agent, location: null, supportsPresets: true }))];
 }
 
+// Only suggest activation for a user-initiated first import, never a restore.
+export function firstPreset(previous: Library | null, next: Library) {
+  if (!previous || previous.skills.length || !next.skills.length) return null;
+  const id = next.skills[0].tags[0];
+  if (next.skills.some((skill) => skill.tags[0] !== id)) return null;
+  if (Object.values(next.presets).some((presets) => Object.hasOwn(presets, id))) return null;
+  return id;
+}
+
 // Older versions also persisted undetected agents as pending. Re-evaluate
 // against this machine and the current selections, including after a retry.
 export function pendingAgents(status: BackupStatus | null, agents: Agent[], library: Library | null) {

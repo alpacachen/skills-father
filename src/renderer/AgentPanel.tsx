@@ -1,5 +1,5 @@
 import { ChevronDown, FolderOpen, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { SkillPage, SkillSearch, matchesSkill } from './SkillPage';
 import { AgentMark } from './AgentMark';
 import { useLanguage } from './i18n';
@@ -16,7 +16,9 @@ const fileNotes = {
   'agent-empty': 'Agent list empty. Local folders scanned.',
 } as const;
 
-export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent; revision: number; library: Library | null; onSaved(state: Library): void }) {
+export function AgentPanel({ agent, revision, library, onSaved, start }: {
+  agent: Agent; revision: number; library: Library | null; onSaved(state: Library): void; start: ReactNode;
+}) {
   const { t, language, tagName } = useLanguage();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [query, setQuery] = useState('');
@@ -114,7 +116,8 @@ export function AgentPanel({ agent, revision, library, onSaved }: { agent: Agent
       </>
     )}>
       {library && agent.supportsPresets && (
-        <PresetPanel agent={agent} state={library} onSaved={onSaved} deployed={loading ? undefined : catalog?.presetSkills.map(({ id }) => id)} />
+        <PresetPanel agent={agent} state={library} onSaved={onSaved} start={start}
+          deployed={loading ? undefined : catalog?.presetSkills.map(({ id }) => id)} />
       )}
       {failed && (
         <div className="notice-row u-mb-12">

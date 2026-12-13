@@ -60,6 +60,7 @@ export const channels = {
   downloadUpdate: 'updates:download',
   installUpdate: 'updates:install',
   openRelease: 'updates:open',
+  openFeedback: 'app:feedback',
   backupStatus: 'backup:status',
   beginBackupLogin: 'backup:begin',
   cancelBackupLogin: 'backup:cancel',

@@ -2,7 +2,8 @@ import { CloudSync, Compass, Library as LibraryIcon, Moon, Settings as SettingsI
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import appIcon from '../../build/icon.png';
 import { AgentMark } from './AgentMark';
-import { agentList, needsSyncAttention } from './agentList.mjs';
+import { agentList, firstPreset, needsSyncAttention } from './agentList.mjs';
+import { FirstPreset, StartActions } from './GettingStarted';
 import { UpdateBanner, useAppUpdate } from './AppUpdate';
 import { BackupPanel } from './BackupPanel';
 import { useLanguage } from './i18n';
@@ -12,7 +13,7 @@ import { LibraryPanel } from './LibraryPanel';
 import { errorMessage } from './notices';
 import { useSubscriptions } from './subscriptions';
 import { useTheme } from './theme';
-import { Button, Status, EmptyState } from './ui';
+import { Button, Status } from './ui';
 import type { Agent, BackupStatus, Library, MarketSource, SkillUpdate } from '../shared/types';
 import { AgentPanel } from './AgentPanel';
 import { MarketPanel } from './MarketPanel';
@@ -22,7 +23,9 @@ export function App() {
   const { resolved, setTheme } = useTheme();
   const [detected, setDetected] = useState<Agent[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [page, setPage] = useState<'agent' | 'market' | 'library' | 'sync'>('agent');
+  const [page, navigate] = useState<'agent' | 'market' | 'library' | 'sync'>('agent');
+  const [suggestion, setSuggestion] = useState<string | null>(null);
+  const [focusTag, setFocusTag] = useState<string | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
   const [libraryFailed, setLibraryFailed] = useState(false);
   const [source, setSource] = useState<MarketSource>(() => localStorage.getItem('market-source') === 'skills-sh' ? 'skills-sh' : 'skillhub');
@@ -44,6 +47,7 @@ export function App() {
   const content = useRef<HTMLElement>(null);
   const agents = useMemo(() => agentList(detected, library), [detected, library]);
   const agent = agents.find(({ id }) => id === selected) ?? agents[0];
+  const suggestedTag = library?.tags.find(({ id }) => id === suggestion);
   const syncAttention = needsSyncAttention(syncStatus, agents, library);
   const scanInProgress = useRef(false);
 
@@ -104,6 +108,14 @@ export function App() {
     setLibraryFailed(false);
     setRevision((value) => value + 1);
   }, []);
+  function saveChanges(state: Library) {
+    setSuggestion(firstPreset(library, state));
+    librarySaved(state);
+  }
+  function setPage(next: typeof page) {
+    setSuggestion(null);
+    navigate(next);
+  }
   const refreshLibrary = useCallback(() => {
     void window.skillsFather.library().then(librarySaved, () => setLibraryFailed(true));
   }, [librarySaved]);
@@ -155,6 +167,15 @@ export function App() {
     setSource(value);
   }
   useLayoutEffect(() => { if (content.current) content.current.scrollTop = 0; }, [page, page === 'agent' ? agent?.id : null]);
+  useLayoutEffect(() => {
+    if (focusTag) {
+      content.current?.querySelector<HTMLButtonElement>(`[data-preset="${CSS.escape(focusTag)}"]`)?.focus();
+      setFocusTag(null);
+    }
+  }, [focusTag]);
+
+  const start = library && <StartActions library={library} browse={() => setPage('market')}
+    onSaved={saveChanges} scan={!!detected?.length} />;
 
   function agentNavigation(entries: Agent[], label: string) {
     if (!entries.length) return null;
@@ -230,9 +251,9 @@ export function App() {
                 <Button size="sm" onClick={refreshLibrary}>{t('Retry')}</Button>
               </div>
             )}
-            <MarketPanel active={page === 'market'} source={source} library={library} onSaved={librarySaved} />
+            <MarketPanel active={page === 'market'} source={source} library={library} onSaved={saveChanges} />
             {page === 'library' && (library
-              ? <LibraryPanel agents={agents} state={library} onSaved={librarySaved} updates={skillUpdates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
+              ? <LibraryPanel agents={agents} state={library} onSaved={saveChanges} updates={skillUpdates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
                 onAgent={(id) => { setSelected(id); setPage('agent'); }}
                 onReviewed={reviewUpdate} onBrowse={() => setPage('market')} />
               : !libraryFailed && <Status>{t('Loading library…')}</Status>)}
@@ -243,20 +264,28 @@ export function App() {
                 <Button size="sm" onClick={scan}>{t('Retry')}</Button>
               </div>
             )}
-            {page === 'agent' && agent && <AgentPanel key={agent.id + ':' + agent.location} agent={agent} revision={revision} library={library} onSaved={librarySaved} />}
+            {page === 'agent' && agent && <AgentPanel key={agent.id + ':' + agent.location} agent={agent} revision={revision}
+              library={library} onSaved={saveChanges} start={start} />}
             {page === 'agent' && !agent && !scanFailed && (
               <section aria-label={t('Local agents')}>
-                <EmptyState icon={<Terminal size={20} aria-hidden="true" />} title={t(scanning ? 'Scanning for agents…' : 'No coding agents detected.')}>
-                  {!scanning && t('Install a coding agent, then return to Skills Father.')}
-                </EmptyState>
+                <div className="empty welcome">
+                  <Terminal size={24} aria-hidden="true" />
+                  <strong role="status">{t(!detected && scanning ? 'Scanning for agents…' : 'No coding agents detected.')}</strong>
+                  {detected && <><p>{t('Build your library now. Enable presets after installing an agent.')}</p>{start}</>}
+                </div>
               </section>
             )}
           </div>
         </main>
+        {suggestedTag && <FirstPreset tag={suggestedTag} preferred={agent?.id}
+          agents={agents.filter((entry) => entry.location !== null && entry.supportsPresets)}
+          dismiss={() => setSuggestion(null)}
+          visit={(id) => { setSelected(id); setPage('agent'); setFocusTag(suggestedTag.id); }} />}
       </div>
 
       <Settings
         open={settingsOpen}
+        agent={page === 'agent' ? agent?.id : undefined}
         onOpenChange={setSettingsOpen}
         source={source}
         update={update}

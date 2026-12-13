@@ -12,7 +12,7 @@ import { workspaceHandlers } from './workspace-ipc';
 import { createCommands } from './services/commands.cjs';
 import { startCli } from './services/cli-server.cjs';
 import { createLibrary } from './services/library.cjs';
-import { githubClientId, releaseRepository } from './services/app-config.cjs';
+import { feedbackUrl, githubClientId, releaseRepository } from './services/app-config.cjs';
 import { createAppUpdates, nativeUpdateRepository } from './services/app-updates.cjs';
 import { SparkleUpdater } from './services/sparkle.cjs';
 import { createGitHubBackup } from './services/github-backup.cjs';
@@ -31,7 +31,7 @@ interface SkillViewer {
 
 type SkillTrashTarget = Awaited<ReturnType<typeof localSkillTrashTarget>>;
 
-export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
+export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, scheduleSync: (delay: number) => void) {
   function handle<K extends keyof Requests>(
     method: K,
     handler: (event: IpcMainInvokeEvent, ...args: Parameters<Requests[K]>) => Awaited<ReturnType<Requests[K]>> | ReturnType<Requests[K]>,
@@ -86,6 +86,7 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
     directory: userData, library, clientId: githubClientId, request: github.request,
     installedAgents: async () => (await detectAgents()).map(({ id }) => id),
     onRestore: libraryChanged,
+    onRetry: scheduleSync,
     onStatusChanged: () => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (!window.webContents.isDestroyed()) window.webContents.send(notifications.syncStatusChanged);
@@ -103,6 +104,7 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean) {
   handle('downloadUpdate', () => updates.download());
   handle('installUpdate', () => updates.install());
   handle('openRelease', () => updates.openRelease());
+  handle('openFeedback', (_, agent) => shell.openExternal(feedbackUrl(agent)));
   const checkInBackground = () => { void updates.check(); };
   checkInBackground();
   setInterval(checkInBackground, 6 * 60 * 60 * 1000).unref();
