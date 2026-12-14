@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="238" height="44" viewBox="0 0 238 44">
+  <title>下载 · macOS / Windows</title>
+  <rect x=".5" y=".5" width="237" height="43" rx="11" fill="#141419" stroke="#525256"/>
+  <path d="M26 12v13m-5-5 5 5 5-5m-13 5v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="#ffc235" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif">
+    <text x="45" y="27.5" font-size="16" font-weight="600" fill="white">下载</text>
+    <path d="M91 14v16" stroke="#54545b"/>
+    <text x="102" y="27" font-size="14" fill="#e0e0e6">macOS / Windows</text>
+  </g>
+</svg>

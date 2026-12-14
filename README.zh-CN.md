@@ -1,92 +1,134 @@
+<h1 align="center">
+  <a href="docs/images/agent-presets.zh-CN.png">
+    <picture>
+      <source media="(max-width: 600px)" srcset="docs/images/cover-mobile.zh-CN.webp">
+      <img src="docs/images/cover.zh-CN.webp" width="100%" alt="Skills Father，多个编程 Agent 共用一个技能库">
+    </picture>
+  </a>
+</h1>
+
 <p align="center">
-  <img src="build/icon.png" width="88" height="88" alt="">
-</p>
-
-<h1 align="center">Skills Father</h1>
-
-<p align="center">Skill 只装一次，按预设分给不同的 Coding Agent。</p>
-
-<p align="center">
-  <a href="https://github.com/alpacachen/skills-father/releases/latest"><strong>下载 macOS 13+ / Windows 版</strong></a>
-  · <a href="#下载安装">首次安装</a>
-  · <a href="https://github.com/alpacachen/skills-father/issues">反馈问题</a>
-  · <a href="LICENSE">MIT</a>
-  · <a href="README.md">English</a>
+  <strong>集中管理 Codex、Claude Code、Cursor 等编程助手的技能。</strong>
 </p>
 
 <p align="center">
-  <img src="docs/images/agent-presets.zh-CN.png" width="100%" alt="Codex 已启用开发、设计两组预设，下方按来源列出技能">
+  <a href="https://github.com/alpacachen/skills-father/releases/latest"><img src="docs/images/download.zh-CN.svg" width="238" alt="下载 macOS 和 Windows 版"></a><br>
+  <a href="#下载安装">安装说明</a> · <a href="#demo">43 秒演示</a> · <a href="README.md">English</a>
 </p>
-
-## 你可以用它做什么
-
-| 页面 | 用途 |
-| --- | --- |
-| **技能市场** | 搜索 SkillHub 和 skills.sh，收藏技能。粘贴公开的 GitHub 链接或 `owner/repo`，也能拖入文件夹或 ZIP，预览后批量导入。 |
-| **技能库** | 整理本机副本、比较同名技能。每个技能属于一个预设，点击卡片上的 Agent 图标可查看链接和识别状态。 |
-| **Agent** | 按预设启停，查看本机、预设和其他 Agent 目录中的技能。普通启停可以撤销，移动或删除前可查看影响范围。 |
-| **追更中心** | 给本机技能关联 GitHub 来源，关注仓库新增技能，逐行比较改动，锁定或忽略版本，批量更新，也能恢复历史版本。 |
-| **GitHub 同步** | 将技能文件直接同步到私有仓库。上传前检查文件，有冲突时逐个比较并选择保留哪一份。 |
-
-内置 [61 个 Agent 适配项](src/main/services/agents.cjs)，其中 56 个配置了独立的预设目录。有些 Agent 还会读取共享目录，实际识别结果以客户端清单为准。
-
-## 下载安装
-
-打开[最新版下载页](https://github.com/alpacachen/skills-father/releases/latest)，在页面顶部选择系统即可。管理本机技能无需登录 GitHub，也无需另装 Node.js。
-
-| 系统 | 安装方法 |
-| --- | --- |
-| macOS 13 及以上，Apple 芯片和 Intel | 打开以 `mac-universal.dmg` 结尾的文件，把 Skills Father 拖进「应用程序」，再从那里打开。 |
-| Windows，x64 和 ARM64 | 运行以 `win.exe` 结尾的通用安装包。知道芯片型号时，也可以选择体积较小的 `win-x64.exe` 或 `win-arm64.exe`。 |
-
-**Mac 首次打开**　应用使用临时签名，未经过 Apple 公证。如果系统提示无法验证开发者，确认下载来源可信后，前往「系统设置 → 隐私与安全性 → [仍要打开](https://support.apple.com/zh-cn/102445)」。如果系统报告恶意软件或文件损坏，请停止安装。
-
-**Windows 首次安装**　安装包未签名，[SmartScreen](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation) 可能提示未知发布者。请先确认来源可信。部分设备的安全策略可能禁止运行。
-
-可用同一版本的 `SHA256SUMS` 核对文件的 SHA-256。请保持系统安全防护开启。
 
 ## 快速开始
 
-1. 从「技能市场」挑选技能、导入文件夹，或在「技能库」里选择「整理本机」。还没安装 Agent 也可以先建库。
-2. 勾选技能，选择一个预设。确认原文件的去向及受影响的 Agent，再导入。
-3. 首次入库后，选择 Agent，点「去启用预设」，再点击高亮的预设即可启用。也可以随时从侧栏进入 Agent 页面操作。之后往这个预设添加技能，链接会自动更新。
+把一组技能存为**预设**，就能在不同的 Agent 里整组启用或停用。试试让 Codex 和 Claude Code 共用一个网页测试技能。
 
-遇到问题时，点击「设置 → 反馈问题」。应用会在 GitHub 打开一份草稿，填入应用版本、系统和当前页面的 Agent 名称。提交前请检查并移除私人信息。
+1. 点左下角的齿轮，把「市场来源」切换为 **skills.sh**。
+2. 在「技能市场」搜索 [`webapp-testing`](https://skills.sh/anthropics/skills/webapp-testing)，点开卡片查看 `SKILL.md` 和脚本。
+3. 点击下载图标，选择「开发」预设，再点「添加到技能库」。
+4. 从侧栏进入 Codex，勾选「开发」。再进入 Claude Code，勾选同一预设。
 
-链接已创建只能说明部署成功。点击卡片上的 Agent 图标，可以查看哪些 Agent 的原生清单已识别该技能。已打开的会话有时还会使用缓存。
+两个 Agent 通过链接共用**同一份文件**。往「开发」里加技能，两边都会自动更新。只在 Codex 里取消勾选，Claude Code 的链接会保留。
 
-Mac 和 Windows 都可以直接点击「下载更新」，再选择「重启并安装」。Mac 从 v0.1.3 起使用 Sparkle 校验更新，也可以等退出应用时安装。如果你在使用 v0.1.2 或更早的 Mac 版本，需先手动下载一次，替换「应用程序」中的旧版本。技能库会保留。
+<a name="demo"></a>
 
-### 同步技能库
+https://github.com/user-attachments/assets/2e06b6af-eff6-470a-ad4f-d4dc7143d834
 
-同步为可选功能。GitHub 设备授权使用 [`repo` 权限](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)，授权范围可能覆盖其他私有仓库。绑定前请先了解[权限和同步方式](docs/github-backup.md)。
+<p align="center"><em>43 秒 · 中文配音和字幕 · 使用示例技能库演示</em></p>
 
-GitHub 令牌以明文保存在本机应用数据目录中，不随技能库同步。点击「解除绑定」会删除本机令牌。使用 v0.1.3 或更早版本绑定过的设备，各需点击一次「重新绑定 GitHub」恢复同步。
+## 下载安装
 
-点击侧栏的「GitHub 同步」并绑定账号。「打开技能目录」会打开 Git 工作区，每个技能的入口文件都在 `<技能名>/SKILL.md`。首次上传前会列出变更，包含隐藏文件和被 `.gitignore` 忽略的文件。请将密钥移出目录后重新扫描。
+打开[最新版下载页](https://github.com/alpacachen/skills-father/releases/latest)，在页面顶部选择系统。管理本机技能无需登录，也不用另装其他工具。
 
-从上次同步成功算起，应用运行时每 5 小时自动同步一次。错过同步时间后，下次启动或唤醒电脑时会补一次。遇到临时网络故障时，会依次等待 1、5、15 分钟重试。换电脑前，建议先在原电脑点「立即同步」，成功后再到另一台电脑同步。
+- **macOS 13 及以上**（Apple 芯片和 Intel）　打开 `mac-universal.dmg`，把 Skills Father 拖进「应用程序」，再从那里打开。
+- **Windows**（x64 和 ARM64）　运行 `win.exe`。也可以按架构选择体积更小的 `win-x64.exe` 或 `win-arm64.exe`。
 
-已启用预设、本机未检测到的 Agent 会列在侧栏下方。你可以在这里修改共享预设，安装 Agent 后，下次同步会自动应用。只放在 Agent 自己目录里的本地技能不会同步。
+Mac 版使用临时签名，未经 Apple 公证。Windows 安装包未签名。可用同一版本的 `SHA256SUMS` 核对下载文件。
 
-### 让 Agent 帮你管理
+<details>
+<summary><strong>首次打开时，系统提示无法验证开发者或发布者怎么办？</strong></summary>
 
-保持桌面应用开启，在「技能市场 → 导入」中安装 Skills Father 官方技能，再给 Agent 启用相应预设。内置命令行工具需要 Node.js，源码目录下也可以直接运行 `npm run cli -- list`。Agent 可以检查重复技能、预览预设变更，写入时还需要单独执行 `apply`。详见[工作流和命令行示例](docs/workflows.md)。
+- **Mac**　如果系统提示无法验证开发者，确认来源可信后，前往「系统设置 → 隐私与安全性 → [仍要打开](https://support.apple.com/zh-cn/102445)」。如果系统报告恶意软件或文件损坏，请停止安装。
+- **Windows**　[SmartScreen](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation) 可能提示未知发布者。请先核实下载来源。部分设备会阻止未签名应用运行。
 
-## 本地开发
+请保持系统安全防护开启。
 
-[架构说明](docs/architecture.md) · [版本记录](https://github.com/alpacachen/skills-father/releases)
+</details>
 
-请使用 Node.js 24 的近期版本（24.15 或更高），与 CI 保持一致。
+## 管理技能
+
+每个技能只属于一个预设，每个 Agent 可以启用多个预设。
+
+- **导入技能**　在 SkillHub 或 skills.sh 搜索技能。也可以把公开的 GitHub 链接或 `owner/repo` 粘贴到「技能市场」，或拖入文件夹、ZIP 批量导入。
+- **收藏与关注**　暂时用不到的技能可以先收藏。关注仓库后，能看到作者新增的技能。
+- **合并副本**　在「技能库 → 整理本机」里比较不同版本，合并相同副本。确认前先看哪些原目录会移到废纸篓，哪些位置会换成链接。标有「仅复制」的共享目录会保留原件。
+- **追更和回退**　在「追更中心」逐行查看改动，忽略某次更新、锁定版本或批量更新。需要回退时，在「版本历史」预览并恢复旧版。
+- **管理自写技能**　没有远程来源也能入库。如果以后发布到 GitHub，再点「关联来源」，确认对应目录就能追更。
+
+<details>
+<summary><strong>哪些 Agent 能用预设？怎么看是否生效？</strong></summary>
+
+Skills Father 能识别 [61 个 Agent](src/main/services/agents.cjs)。其中 **56 个支持直接启用预设**，包括 OpenCode、Gemini CLI、GitHub Copilot、MiniMax Code 和 DeepSeek Harness。其余 5 个是 Cline、Amp、Warp、Zed 和 Replit。
+
+还没安装 Agent 也可以先建库。首次入库后，点「去启用预设」可以直达所选 Agent。普通的启停操作可以撤销。变更影响其他 Agent 时，应用会让你先确认。
+
+点技能卡片上的 Agent 图标可以查看链接状态。如果 Agent 提供原生清单，还能查看它是否识别了技能。有些 Agent 会读取共享目录，已打开的会话也可能缓存旧列表。详见[状态说明](docs/workflows.md#what-changed-on-my-machine)。
+
+</details>
+
+## 跨设备同步
+
+按需开启「GitHub 同步」，技能库文件和预设会存进私有仓库 `skills-father-backup`。**只放在 Agent 目录里、没有入库的技能会留在原电脑上。** 无需安装 Git 或 GitHub CLI。
+
+> **绑定前请留意**<br>
+> GitHub 的 [`repo` 权限](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps) 可能覆盖其他私有仓库。令牌以明文保存在本机应用数据目录，不随技能库同步。「解除绑定」会删除本机令牌。详见[权限与同步范围](docs/github-backup.md)。
+
+换电脑前先在原电脑点「立即同步」，完成后再到另一台电脑同步。应用运行时每 5 小时自动同步一次。
+
+<details>
+<summary><strong>首次上传、文件冲突和两台电脑的 Agent 不一致</strong></summary>
+
+在「GitHub 同步」中点击「绑定 GitHub」。点「打开技能目录」可以查看同步内容，包括隐藏文件和被 Git 忽略的文件。每个技能的入口都在 `<技能名>/SKILL.md`。上传前请把密钥移出目录，再重新扫描。遇到冲突，可以逐个文件比较，选择保留哪一份。
+
+如果你在其他电脑上为某个 Agent 启用了预设，即便本机没安装它，侧栏也会列出它。你可以先改预设，检测到该 Agent 后，下次同步就会应用。
+
+错过同步时间后，应用会在下次启动或电脑唤醒时补一次。遇到临时网络故障，依次等待 1、5、15 分钟重试。使用 v0.1.3 或更早版本绑定过的设备，需各点一次「重新绑定 GitHub」。
+
+</details>
+
+## 使用帮助与开发
+
+<details>
+<summary><strong>能让 Agent 帮我管理技能库吗？</strong></summary>
+
+保持桌面应用开启，在「技能市场 → 导入」中安装 Skills Father 官方技能，再给 Agent 启用对应预设。内置命令行工具需要 Node.js。也可以在源码目录运行 `npm run cli -- list`。Agent 可以预览变更，写入时需要单独执行 `apply`。详见[命令行示例](docs/workflows.md#run-the-client)。
+
+</details>
+
+<details>
+<summary><strong>切换语言、更新应用与反馈问题</strong></summary>
+
+- 在「设置」切换界面语言，或选择 SkillHub 和 skills.sh 中的一个作为数据源。
+- 点击「下载更新 → 重启并安装」。Mac 从 v0.1.3 起使用 Sparkle 校验更新，也可以等退出应用时再安装。更早的 Mac 版本需手动替换一次「应用程序」中的旧版，技能库会保留。
+- 「设置 → 反馈问题」会打开一份可编辑的 GitHub 草稿，填入应用版本、系统和当前 Agent。提交前请移除私人信息。也可以直接[新建问题](https://github.com/alpacachen/skills-father/issues)。
+
+</details>
+
+<details>
+<summary><strong>本地开发与贡献</strong></summary>
+
+使用 Node.js 24.x（至少 24.15），在项目根目录运行以下命令。
 
 ```sh
 npm ci
 npm run dev
-npm run check
 ```
 
-首次启动时会按需下载对应版本的 Electron。React 和 CSS 变更支持热更新。修改 Electron 主进程后，应用会自动重启。更多细节见 [贡献指南](AGENTS.md)、[同步说明](docs/github-backup.md) 和 [发版手册](docs/releasing.md)。
+首次启动时按需下载 Electron。React 和 CSS 支持热更新，修改主进程后 Electron 会自动重启。提交前运行 `npm run check`。要在本机预览生产构建，运行 `npm run build && npm start`。
 
-## 致谢
+[贡献指南](AGENTS.md) · [架构](docs/architecture.md) · [工作流与 CLI](docs/workflows.md) · [GitHub 同步](docs/github-backup.md) · [发版手册](docs/releasing.md) · [持续集成](https://github.com/alpacachen/skills-father/actions/workflows/ci.yml) · [版本记录](https://github.com/alpacachen/skills-father/releases)
 
-Agent 图标用于识别对应产品，第三方许可证见 [资源目录](src/renderer/public/agents/)。Agent 适配参考了 [Skills Manager](https://github.com/xingkongliang/skills-manager) 和 [Vercel Skills](https://github.com/vercel-labs/skills)。
+[产品对比](docs/competitive-analysis.md) · [代码审查](docs/code-review.md) · [核心流程测试](docs/core-flow-testing.md)
+
+</details>
+
+## 许可与致谢
+
+[MIT](LICENSE) © alpacachen。Agent 适配参考了 [Skills Manager](https://github.com/xingkongliang/skills-manager) 和 [Vercel Skills](https://github.com/vercel-labs/skills)。Agent 图标用于识别对应产品，详见[图标来源与许可](src/renderer/public/agents/)。
