@@ -1,27 +1,30 @@
 const fs = require('node:fs/promises');
+const { constants, createReadStream } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { describeLocal, findBundles } = require('./organizer.cjs');
 const { parseRepository, sourceRecords } = require('./source-records.cjs');
-const { download, listArchive, extractSkill, readArchiveSkill, maxPackageBytes, sourceKey } = require('./skill-package.cjs');
+const { download, listArchive, extractSkill, readArchiveSkill, sourceKey } = require('./skill-package.cjs');
+const { temporaryFile } = require('./temporary-files.cjs');
 const { includesPath, physicalRoot } = require('./deployment.cjs');
 const { readSkillFiles } = require('./skill-updates.cjs');
 const { compareDirectories } = require('./file-diff.cjs');
 
 const expired = 'This import preview expired. Open the source again.';
+const lifetime = 30 * 60_000;
 
-async function archiveEntries(buffer, repository) {
+async function archiveEntries(archive, repository) {
   const source = repository ? { provider: 'skills-sh', repo: repository.repo, ref: repository.ref } : { provider: 'archive' };
-  const entries = await listArchive(source, buffer);
+  const entries = await listArchive(source, archive);
   return entries.flatMap(({ name, description, folder }) => {
     if (repository?.folder && folder !== repository.folder && !folder.startsWith(repository.folder + '/')) return [];
     const selected = { ...source, skill: name, folder };
     return [{
       id: randomUUID(), name, description, folder,
       ...(repository && { source: selected, key: sourceKey(selected) }),
-      read: () => readArchiveSkill(selected, buffer),
+      read: () => readArchiveSkill(selected, archive),
       load: async (dir) => {
-        const meta = await extractSkill(selected, buffer, dir);
+        const meta = await extractSkill(selected, archive, dir);
         if (!repository) return { name, description };
         return { ...meta, origin: { ...meta.origin, explicit: true } };
       },
@@ -37,8 +40,10 @@ async function localEntries(input, root, context) {
     throw new Error('The library folder cannot be imported into itself.');
   }
   if (stat.isFile() && /\.(zip|skill)$/i.test(input)) {
-    if (stat.size > maxPackageBytes) throw new Error('The skill package or file exceeds the size limit.');
-    return archiveEntries(await fs.readFile(input));
+    // Import the same bytes the user inspected, even if the source changes.
+    return { archive: await temporaryFile(() => createReadStream(input, {
+      flags: constants.O_RDONLY | (constants.O_NOFOLLOW || 0),
+    })) };
   }
   if (!stat.isDirectory()) throw new Error('Choose a skill folder or a ZIP file.');
   const records = await sourceRecords(context);
@@ -48,7 +53,7 @@ async function localEntries(input, root, context) {
     const hint = await records.match(local.root, local.name);
     result.push({ ...local, id: randomUUID(), hint, folder: path.relative(resolved, local.root).split(path.sep).join('/') });
   }
-  return result;
+  return { entries: result };
 }
 
 // Only main knows filesystem paths and holds archives. The renderer gets
@@ -56,12 +61,21 @@ async function localEntries(input, root, context) {
 function createImportSessions({ root, context, request = fetch }) {
   const sessions = new Map();
 
-  function open(kind, entries, { issues = [], repository, detected } = {}) {
+  async function close(token) {
+    const current = sessions.get(token);
+    if (!current) return;
+    sessions.delete(token);
+    clearTimeout(current.timer);
+    await current.release?.().catch(() => {});
+  }
+
+  function open(kind, entries, { issues = [], repository, detected, release } = {}) {
     if (kind !== 'organize' && !entries.length) throw new Error('No valid skills were found in this source.');
     const token = randomUUID();
-    const session = { token, kind, entries, issues, repository, detected, expires: Date.now() + 30 * 60_000 };
+    const timer = setTimeout(() => void close(token), lifetime).unref();
+    const session = { token, kind, entries, issues, repository, detected, release, timer, expires: Date.now() + lifetime };
     sessions.set(token, session);
-    while (sessions.size > 4) sessions.delete(sessions.keys().next().value);
+    if (sessions.size > 4) void close(sessions.keys().next().value);
     return {
       token, kind, repository,
       entries: entries.map(({ id, name, description, folder, key, placements, variants, copies, hint, inLibrary, libraryId }) =>
@@ -70,10 +84,20 @@ function createImportSessions({ root, context, request = fetch }) {
     };
   }
 
+  async function openArchive(archive, repository) {
+    try {
+      const entries = await archiveEntries(archive.file, repository);
+      return open(repository ? 'github' : 'file', entries, { repository, release: archive.close });
+    } catch (error) {
+      await archive.close();
+      throw error;
+    }
+  }
+
   function session(token) {
     const current = sessions.get(token);
     if (!current || current.expires < Date.now()) {
-      sessions.delete(token);
+      void close(token);
       throw new Error(expired);
     }
     return current;
@@ -108,15 +132,15 @@ function createImportSessions({ root, context, request = fetch }) {
 
   return {
     open, session, select, compare,
-    close: (token) => { sessions.delete(token); },
-    clear: () => sessions.clear(),
+    close,
+    clear: () => Promise.all([...sessions.keys()].map(close)),
     async github(input) {
       const repository = parseRepository(input);
-      const buffer = await download({ provider: 'skills-sh', ...repository }, request);
-      return open('github', await archiveEntries(buffer, repository), { repository });
+      return openArchive(await download({ provider: 'skills-sh', ...repository }, request), repository);
     },
     async local(file) {
-      return open('file', await localEntries(file, root, context));
+      const { archive, entries } = await localEntries(file, root, context);
+      return archive ? openArchive(archive) : open('file', entries);
     },
   };
 }

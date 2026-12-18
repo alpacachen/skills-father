@@ -5,6 +5,19 @@ const path = require('node:path');
 const test = require('node:test');
 const { zipFiles } = require('./helpers/zip.cjs');
 const { extractSkill, readMarketSkill } = require('../src/main/services/skill-package.cjs');
+const { compareDirectories } = require('../src/main/services/file-diff.cjs');
+
+test('large file counts, aggregate sizes and individual files only suppress the comparison', async () => {
+  const before = { digest: 'before', files: new Map(), size: 0, largestFile: 0 };
+  const many = new Map(Array.from({ length: 10_001 }, (_, i) => [String(i), 'hash']));
+  for (const stats of [{ size: 256 * 1024 * 1024 + 1 }, { largestFile: 64 * 1024 * 1024 + 1 }, { files: many }]) {
+    const after = { ...before, digest: 'after', ...stats };
+    const skipped = { changes: [], diffs: [], previewTooLarge: true };
+    assert.deepEqual(await compareDirectories(null, null, before, after), skipped);
+    assert.deepEqual(await compareDirectories(null, null, after, before), skipped);
+    assert.deepEqual(await compareDirectories(null, null, after, after), { changes: [], diffs: [] });
+  }
+});
 
 test('market preview and extraction prefer the shared skill when several agent variants exist', async (t) => {
   const shared = '---\nname: tool\ndescription: Shared\n---\n# Shared';

@@ -1,44 +1,37 @@
-const { Readable } = require('node:stream');
-const { promisify } = require('node:util');
-const { gunzip } = require('node:zlib');
-const { Header, entriesSync } = require('tar');
-const { maxPackageBytes, safePath } = require('./skill-download.cjs');
+const { createReadStream } = require('node:fs');
+const path = require('node:path');
+const { entries } = require('tar');
+const { safePath } = require('./skill-download.cjs');
+const { temporaryFolder, writeStream } = require('./temporary-files.cjs');
 
 class PackageError extends Error {}
 
-// Keep extraction in the common reader. A preview and an install can each reopen a file.
+// A tar entry's body expires at the next iteration. Spool it under a generated
+// name so preview and install can reopen it without retaining the whole tar.
 async function tarEntries(blob) {
   const files = [];
+  const storage = await temporaryFolder();
   try {
-    // Bound decompression independently of the sizes declared by the tar headers.
-    const data = await promisify(gunzip)(blob, { maxOutputLength: maxPackageBytes + 4 * 1024 * 1024 });
-    if (data.length < 512 || !new Header(data).cksumValid) throw new Error('Invalid tar header.');
-
-    let count = 0;
-    let size = 0;
-    for (const entry of entriesSync(data, { strict: true, maxMetaEntrySize: 128 * 1024, platform: 'posix' })) {
-      if (++count > 25000) throw new PackageError('The source archive contains too many files.');
+    const input = Buffer.isBuffer(blob) ? blob : createReadStream(blob);
+    for await (const entry of entries(input, { strict: true, maxMetaEntrySize: 128 * 1024, platform: 'posix' })) {
       if (entry.type === 'Directory') continue;
-
       const filename = entry.path.replace(/^(?:\.\/)+/, '');
       if (!['File', 'OldFile'].includes(entry.type) || !safePath(filename)) {
         throw new PackageError('The skill package contains an unsupported file path or link.');
       }
-      size += entry.size;
-      if (size > maxPackageBytes) throw new PackageError('The skill content exceeds the size limit.');
-
-      // An entry's body expires at the next iteration. Retain views into the bounded buffer.
-      const chunks = [...entry.body];
+      const file = path.join(storage.directory, String(files.length));
+      await writeStream(entry.body, file);
       files.push({
         filename, uncompressedSize: entry.size, externalFileAttributes: (0o100000 | (entry.mode & 0o777)) << 16,
-        openReadStream: () => Readable.from(chunks),
+        openReadStream: () => createReadStream(file),
       });
     }
+    return { [Symbol.iterator]: () => files.values(), close: storage.close };
   } catch (error) {
-    if (error instanceof PackageError) throw error;
+    await storage.close();
+    if (error instanceof PackageError || error.code === 'ENOSPC') throw error;
     throw new Error('The website returned an invalid skill archive.', { cause: error });
   }
-  return { [Symbol.iterator]: () => files.values(), close: async () => { files.length = 0; } };
 }
 
 module.exports = { tarEntries };

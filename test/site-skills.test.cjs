@@ -20,6 +20,13 @@ const sha = (data) => 'sha256:' + createHash('sha256').update(data).digest('hex'
 const index = (entry) => Buffer.from(JSON.stringify({ skills: [{ name: 'notes', ...entry }] }));
 const fallback = (status) => Object.assign(new Error('File unavailable'), { status });
 
+function serve(t, respond) {
+  t.mock.method(site, 'read', async (origin, pathname, receive) => {
+    const data = await respond(origin, pathname);
+    return typeof receive === 'function' ? receive([data]) : data;
+  });
+}
+
 async function fixture(t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sf-website-'));
   t.after(() => fs.rm(tmp, { recursive: true, force: true }));
@@ -32,7 +39,7 @@ async function fixture(t) {
 function filesFixture(t) {
   const files = new Map([['SKILL.md', document], ['guides/notes.md', Buffer.from('A reference')]]);
   const requests = [];
-  t.mock.method(site, 'read', async (origin, pathname) => {
+  serve(t, async (origin, pathname) => {
     assert.equal(origin, 'https://tools.example.org');
     requests.push(pathname);
     if (pathname === '/.well-known/agent-skills/index.json') return Buffer.from('<html>Not here</html>');
@@ -125,7 +132,7 @@ test('an interrupted installation leaves neither a record nor a partial folder',
 
 test('nested website sources come only from the matching marketplace install URL', async (t) => {
   const calls = [];
-  t.mock.method(site, 'read', async (origin, pathname) => {
+  serve(t, async (origin, pathname) => {
     calls.push([origin, pathname]);
     if (origin === 'https://www.skills.sh') {
       assert.equal(pathname, '/site/tools.example.org/notes');
@@ -159,7 +166,7 @@ for (const [kind, getBlob] of [
   test(`a checksummed ${kind} package previews, installs and checks its version without downloading again`, async (t) => {
     const blob = getBlob();
     let reads = 0;
-    t.mock.method(site, 'read', async (origin, path) => {
+    serve(t, async (origin, path) => {
       if (path.endsWith('index.json')) return index({ type: kind === 'skill-md' ? kind : 'archive',
         url: './releases/notes', digest: sha(blob) });
       assert.equal(path, origin + '/.well-known/agent-skills/releases/notes');
@@ -181,7 +188,7 @@ test('unsafe file lists, changing identities and mismatched downloads cannot ent
   const { library } = await fixture(t);
   let entry;
   let payload;
-  t.mock.method(site, 'read', async (_origin, path) => path.endsWith('index.json') ? index(entry) : payload);
+  serve(t, async (_origin, path) => path.endsWith('index.json') ? index(entry) : payload);
   for (const file of ['../outside', 'NUL', 'C:/file', 'folder\\file', 'skill.md', '.git/config', 'guide//file']) {
     entry = { files: ['SKILL.md', file] };
     await assert.rejects(library.install(source, 'review'), /path|duplicate/);
@@ -208,7 +215,7 @@ test('website install sources reject addresses, credentials, paths and non-strin
 });
 
 test('a retired skill does not silently install another item from that website', async (t) => {
-  t.mock.method(site, 'read', async (origin) => {
+  serve(t, async (origin) => {
     if (origin === 'https://www.skills.sh') return Buffer.from('<code>npx skills add https://tools.example.org/</code>');
     return index({ name: 'replacement', files: ['SKILL.md'] });
   });
@@ -221,7 +228,7 @@ test('a retired skill does not silently install another item from that website',
 test('malformed archive and index data produce a clear error and cannot change the source', async (t) => {
   const payload = Buffer.from('A landing page');
   let entry = { type: 'archive', url: '/file', digest: sha(payload) };
-  t.mock.method(site, 'read', async (_origin, path) => path.endsWith('index.json') ? index(entry) : payload);
+  serve(t, async (_origin, path) => path.endsWith('index.json') ? index(entry) : payload);
   await assert.rejects(readMarketSkill(source), /invalid skill archive/);
   entry = { files: ['SKILL.md'], digest: null };
   await assert.rejects(readMarketSkill(source), /valid skill index/);

@@ -87,6 +87,74 @@ test('restore keeps version history, preset links and the ability to undo the re
   assert.match(await fs.readFile(place('codex', 'one', 'SKILL.md'), 'utf8'), /Release 2/);
 });
 
+test('a skipped preview is still an update, with edit detection, integrity checks and restore', async (t) => {
+  const { library, root, place, install } = await workspace(t, {
+    fetchSkill: async ({ skill, version = '1' }, dir) => {
+      await writeSkill(dir, skill, version);
+      if (version === '2') {
+        const asset = path.join(dir, 'large.bin');
+        await fs.writeFile(asset, 'fixture');
+        await fs.truncate(asset, 64 * 1024 * 1024 + 1);
+      }
+      return { name: skill, origin: { version } };
+    },
+    makeLookup: () => async (skill) => ({
+      status: 'available', latest: '2', source: { skill: skill.name, version: '2' }, origin: { version: '2' },
+    }),
+  });
+  const { skills: [{ id }] } = await install('large', 'design');
+  await library.applyPreset('codex', 'design', true);
+  const link = place('codex', 'large');
+  const local = await fs.realpath(link);
+  await library.checkUpdates();
+  const first = await library.previewUpdate(id);
+  assert.equal(first.status, 'available');
+  assert.equal(first.previewTooLarge, true);
+  assert.deepEqual(first.changes, []);
+  assert.deepEqual(first.diffs, []);
+  assert.equal(first.localChanges, false);
+  await assert.rejects(library.readUpdateDiff(first.token, 'SKILL.md'), /preview again/);
+  await fs.appendFile(path.join(root, '.skill-update-preview', first.token, 'large.bin'), 'tampered');
+  await assert.rejects(library.applyUpdate(id, first.token), /downloaded update changed/);
+  await library.discardUpdate(first.token);
+  await fs.appendFile(path.join(local, 'SKILL.md'), 'Local edit');
+  const next = await library.previewUpdate(id);
+  assert.equal(next.localChanges, true);
+  assert.equal(next.previewTooLarge, true);
+  await library.applyUpdate(id, next.token);
+  assert.equal((await fs.stat(path.join(link, 'large.bin'))).size, 64 * 1024 * 1024 + 1);
+  await library.checkUpdates();
+  assert.equal((await library.previewUpdate(id)).status, 'current');
+  const [saved] = await library.versions(id);
+  const restore = await library.previewRestore(id, saved.token);
+  assert.equal(restore.previewTooLarge, true);
+  await library.applyUpdate(id, restore.token);
+  assert.equal(await fs.realpath(link), local);
+  assert.match(await fs.readFile(path.join(link, 'SKILL.md'), 'utf8'), /Local edit/);
+  assert.deepEqual(await fs.readdir(link), ['SKILL.md']);
+});
+
+test('deferred diffs use only reviewed file hashes and preserve sensitive file redaction', async (t) => {
+  const { library, install } = await fixture(t);
+  const { skills: [{ id }] } = await install('one', 'writing');
+  const installed = await library.skillLocation(id);
+  await fs.writeFile(path.join(installed, '.env'), 'example');
+  await library.checkUpdates();
+  const { token } = await library.previewUpdate(id);
+  assert.deepEqual(await library.readUpdateDiff(token, '.env'), { kind: 'sensitive' });
+  assert.equal((await library.readUpdateDiff(token, 'run.sh')).kind, 'text');
+  await fs.writeFile(path.join(installed, 'run.sh'), 'changed after preview');
+  await assert.rejects(library.readUpdateDiff(token, 'run.sh'), /files changed/);
+  await fs.unlink(path.join(installed, 'run.sh'));
+  await assert.rejects(library.readUpdateDiff(token, 'run.sh'), /files changed/);
+  await fs.mkdir(path.join(installed, 'run.sh'));
+  await assert.rejects(library.readUpdateDiff(token, 'run.sh'), /files changed/);
+  await fs.writeFile(path.join(installed, 'new-file'), 'not part of the preview');
+  await assert.rejects(library.readUpdateDiff(token, 'new-file'), /preview again/);
+  await library.discardUpdate(token);
+  await assert.rejects(library.readUpdateDiff(token, '.env'), /preview again/);
+});
+
 test('ignore applies to one release, pin rejects old previews, batch updates validate every target before replacing any file', async (t) => {
   const { library, install, change } = await fixture(t);
   await install('one', 'writing');

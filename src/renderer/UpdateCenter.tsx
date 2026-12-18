@@ -136,7 +136,7 @@ function Batch({ skills, onSaved, onReviewed, close, back }: Props & { skills: L
                   <strong>{skill.name}</strong>
                   {available && <span className="review-caption">{[available.current, available.latest].filter(Boolean).join(' → ')}</span>}
                 </label>
-                {available && <Button variant="ghost" size="sm" aria-expanded={expanded === skill.id}
+                {available && !available.previewTooLarge && <Button variant="ghost" size="sm" aria-expanded={expanded === skill.id}
                   onClick={() => setExpanded(expanded === skill.id ? '' : skill.id)}>
                   {t('Changed files ({count})', { count: available.changes.length })}<ChevronRight size={14} />
                 </Button>}
@@ -144,7 +144,9 @@ function Batch({ skills, onSaved, onReviewed, close, back }: Props & { skills: L
               </div>
               <Problem message={error} />
               {available?.localChanges && <p className="notice" data-tone="warn">{t('Updating will replace local edits. Select this skill to continue.')}</p>}
-              {available && expanded === skill.id && <DiffView comparison={available} before={t('Local')} after={t('Upstream')} />}
+              {available?.previewTooLarge
+                ? <p className="review-caption">{t('Too large to preview. You can still update.')}</p>
+                : available && expanded === skill.id && <DiffView comparison={available} before={t('Local')} after={t('Upstream')} />}
             </div>
           );
         })}

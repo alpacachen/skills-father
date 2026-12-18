@@ -136,6 +136,7 @@ export interface DesktopApi extends WorkspaceApi {
   openPreviewLink(href: string): Promise<void>;
   checkSkillUpdates(mode?: 'background'): Promise<SkillUpdate[]>;
   previewSkillUpdate(id: string): Promise<SkillUpdatePreview>;
+  readUpdateDiff(token: string, file: string): Promise<FileDiff>;
   discardSkillUpdate(token: string): Promise<void>;
   applySkillUpdate(id: string, token: string): Promise<Library>;
   install(source: InstallSource, tag: string): Promise<Library>;

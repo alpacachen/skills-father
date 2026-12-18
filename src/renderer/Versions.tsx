@@ -153,7 +153,7 @@ export function VersionDialog({ skill, onSaved, close }: Props) {
         <Button variant="ghost" disabled={busy} onClick={() => { if (restore) { setRestore(false); setError(''); } else close(); }}>
           {t(restore ? 'Back' : 'Close')}
         </Button>
-        <Button variant={restore ? 'primary' : 'secondary'} disabled={busy || (restore && !candidate.value?.changes.length)}
+        <Button variant={restore ? 'primary' : 'secondary'} disabled={busy || (restore && !candidate.value?.previewTooLarge && !candidate.value?.changes.length)}
           onClick={() => { if (!restore) setRestore(true); else void apply(); }}>
           {busy ? <Spinner /> : <RotateCcw size={14} />}{t(restore ? 'Confirm restore' : 'Preview restore')}
         </Button>

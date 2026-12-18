@@ -31,12 +31,15 @@ function siteUrl(origin, path) {
 
 function responseFor(url, signal) {
   return new Promise((resolve, reject) => {
-    https.get(url, { agent, signal, lookup: publicLookup, headers: { 'User-Agent': 'Skills-Father' } }, resolve)
-      .on('error', reject);
+    const request = https.get(url, { agent, signal, timeout: 40_000, lookup: publicLookup,
+      headers: { 'User-Agent': 'Skills-Father' } }, resolve);
+    request.on('timeout', () => request.destroy(Object.assign(new Error(timedOut), { code: 'ETIMEDOUT' })));
+    request.on('error', reject);
   });
 }
 
-async function read(origin, path, limit, signal = AbortSignal.timeout(15000), budget) {
+// Metadata is bounded in memory. Payload consumers stream directly to disk.
+async function read(origin, path, receive, signal = AbortSignal.timeout(15000)) {
   const url = siteUrl(origin, path);
   try {
     let target = url;
@@ -51,11 +54,11 @@ async function read(origin, path, limit, signal = AbortSignal.timeout(15000), bu
         }
         throw Object.assign(new Error('Couldn’t download this skill file.'), { status });
       }
-      return await readBytes(response, limit, budget);
+      return await (typeof receive === 'function' ? receive(response) : readBytes(response, receive));
     }
   } catch (error) {
     if (signal.aborted || error.code === 'ETIMEDOUT') throw new Error(timedOut);
-    if (error.code) throw new Error(unavailable);
+    if (error.code && !error.path) throw new Error(unavailable);
     throw error;
   }
 }

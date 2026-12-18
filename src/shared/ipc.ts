@@ -50,6 +50,7 @@ export const channels = {
   // Only background requests may reuse recently verified versions.
   checkSkillUpdates: 'library:check-updates',
   previewSkillUpdate: 'library:preview-update',
+  readUpdateDiff: 'library:read-update-diff',
   discardSkillUpdate: 'library:discard-update',
   applySkillUpdate: 'library:apply-update',
   install: 'library:install',

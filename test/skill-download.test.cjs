@@ -4,6 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { zipFiles } = require('./helpers/zip.cjs');
+const { workspace } = require('./helpers/workspace.cjs');
+const { download } = require('../src/main/services/skill-download.cjs');
 const { downloadSkill, readMarketSkill, sourceKey } = require('../src/main/services/skill-package.cjs');
 const { createUpstreamLookup } = require('../src/main/services/skill-updates.cjs');
 
@@ -79,6 +81,110 @@ test('an explicit folder uses the pinned revision even if the branch moved', asy
   const metadata = await downloadSkill({ ...source, ...pinned }, await destination(t));
   assert.deepEqual(calls, [api + encodeURIComponent(root + ':custom/nested'), archives + tree]);
   assert.deepEqual(metadata.origin, { ...pinned, tree });
+});
+
+test('large asset libraries can be previewed, applied and restored through the original preset link', async (t) => {
+  const { library, place } = await workspace(t, { fetchSkill: downloadSkill });
+  const previous = '3'.repeat(40);
+  const asset = Buffer.alloc(32 * 1024, 0x86);
+  const entries = { 'SKILL.md': document + '\nNew version', 'scripts/review.js': 'export const version = 2;' };
+  // Cross both old limits without relying on a public repository or any user files.
+  for (let i = 0; i < 2048; i++) entries[`assets/${i}.bin`] = asset;
+  let installed = false;
+  const calls = requests(t, (url) => {
+    if (url === api + 'HEAD?recursive=1') return Response.json({ sha: root, tree: [
+      { type: 'tree', path: 'skills/guide', sha: tree }, { ...manifest, path: 'skills/guide/SKILL.md' },
+    ] });
+    if (url.startsWith(api)) return installed ? subtree() : Response.json({ sha: previous, tree: [manifest] });
+    if (url === archives + previous) return packageZip();
+    assert.equal(url, archives + tree);
+    const zip = zipFiles(entries);
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(zip.subarray(0, 64 * 1024 * 1024));
+        controller.enqueue(zip.subarray(64 * 1024 * 1024));
+        controller.close();
+      },
+    }));
+  });
+  const { skills: [{ id }] } = await library.install(source, 'design');
+  installed = true;
+  await library.applyPreset('codex', 'design', true);
+  const linked = place('codex', 'guide');
+  const original = await fs.realpath(linked);
+  assert.equal((await library.checkUpdates())[0].status, 'available');
+  const review = await library.previewUpdate(id);
+  assert.equal(review.status, 'available');
+  assert.equal(review.changes.length, 2051);
+  assert.equal(review.diffs[0].path, 'SKILL.md');
+  assert(!review.diffs.some(({ path }) => path === 'scripts/review.js'));
+  const script = await library.readUpdateDiff(review.token, 'scripts/review.js');
+  assert.equal(script.lines[0].text, entries['scripts/review.js']);
+  assert.equal((await library.readUpdateDiff(review.token, 'assets/2047.bin')).kind, 'binary');
+  await assert.rejects(library.readUpdateDiff(review.token, '../library.json'), /preview again/);
+  assert.equal(review.localChanges, false);
+  assert.equal(await fs.readFile(path.join(linked, 'SKILL.md'), 'utf8'), document);
+  await library.applyUpdate(id, review.token);
+  await assert.rejects(library.readUpdateDiff(review.token, 'scripts/review.js'), /preview again/);
+  assert.equal(await fs.realpath(linked), original);
+  assert.deepEqual(await fs.readFile(path.join(linked, 'assets/2047.bin')), asset);
+  assert.equal((await library.checkUpdates())[0].status, 'current');
+  const [saved] = await library.versions(id);
+  const restore = await library.previewRestore(id, saved.token);
+  await library.applyUpdate(id, restore.token);
+  assert.equal(await fs.realpath(linked), original);
+  assert.equal(await fs.readFile(path.join(linked, 'SKILL.md'), 'utf8'), document);
+  assert.equal(calls.filter((url) => url === archives + tree).length, 1);
+});
+
+test('a large advertised transfer is streamed to a temporary file and released on close', async () => {
+  const response = new Response('fixture', { headers: { 'Content-Length': String(257 * 1024 * 1024) } });
+  const archive = await download(source, async () => response);
+  try {
+    assert.equal(await fs.readFile(archive.file, 'utf8'), 'fixture');
+  } finally { await archive.close(); }
+  await assert.rejects(fs.stat(archive.file), { code: 'ENOENT' });
+});
+
+test('closing a shared archive waits for an active read and releases only the last viewer', async (t) => {
+  const root = await destination(t);
+  t.mock.method(os, 'tmpdir', () => root);
+  const calls = requests(t, (url) => url.startsWith(api) ? subtree() : packageZip());
+  const [first, second] = await Promise.all([readMarketSkill(source), readMarketSkill(source)]);
+  assert.equal(calls.filter((url) => url === archives + tree).length, 1);
+  const read = first.read(first.entry);
+  const [content] = await Promise.all([read, first.close()]);
+  assert.equal(content.text, document);
+  assert.equal((await fs.readdir(root)).length, 1);
+  assert.equal((await second.read('docs/guide.md')).text, 'Reference');
+  await second.close();
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('corrupt ZIPs and interrupted transfers leave no download behind', async (t) => {
+  const root = await destination(t);
+  t.mock.method(os, 'tmpdir', () => root);
+  let broken = false;
+  requests(t, (url) => {
+    if (url.startsWith(api)) return subtree();
+    if (!broken) return new Response('invalid');
+    return new Response(new ReadableStream({
+      pull(controller) { controller.error(new DOMException('Timed out', 'TimeoutError')); },
+    }));
+  });
+  await assert.rejects(readMarketSkill(source));
+  assert.deepEqual(await fs.readdir(root), []);
+  broken = true;
+  await assert.rejects(readMarketSkill(source), /GitHub timed out/);
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('a stalled ZIP request times out after 40 seconds without progress', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await assert.rejects(download(source, async (_, { signal }) => {
+    t.mock.timers.tick(40_001);
+    signal.throwIfAborted();
+  }), /GitHub timed out/);
 });
 
 test('invalid selectors never reach the network', async (t) => {

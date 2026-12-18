@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { readJson, writeJson } = require('./json-store.cjs');
 const { getStat } = require('./deployment.cjs');
 const { readSkillFiles } = require('./skill-updates.cjs');
-const { compareDirectories } = require('./file-diff.cjs');
+const { compareDirectories, compareFile } = require('./file-diff.cjs');
 const { sourceRecords } = require('./source-records.cjs');
 const { createUpdateCatalog, originKey, releaseKey, version } = require('./update-catalog.cjs');
 
@@ -69,7 +69,8 @@ function createVersions(options) {
       const candidate = await load(dir);
       const current = await readSkillFiles(skillPath(skill));
       const diff = await compareDirectories(skillPath(skill), dir, current, candidate.contents);
-      const plan = { ...candidate, id: skill.id, kind, token, dir, base: originKey(skill), oldDigest: current.digest };
+      const plan = { ...candidate, id: skill.id, kind, token, dir, base: originKey(skill), current,
+        previewTooLarge: diff.previewTooLarge };
       previews.set(token, plan);
       return { ...diff, token, current: version(skill.origin), latest: version(plan.origin),
         localChanges: !!skill.origin?.digest && skill.origin.digest !== current.digest };
@@ -88,8 +89,10 @@ function createVersions(options) {
     if (skill.locked || offer?.status !== 'available' || offer.base !== originKey(skill)
       || (skill.ignored && skill.ignored === releaseKey(offer))) throw new Error('Check for skill updates again.');
     const result = await stage(skill, 'update', (dir) => updates.loadCandidate(offer, dir));
-    if (!result.changes.length) {
-      skill.origin = previews.get(result.token).origin;
+    // A skipped comparison also has an empty file list. Only hashes establish equality.
+    const plan = previews.get(result.token);
+    if (plan.current.digest === plan.contents.digest) {
+      skill.origin = plan.origin;
       delete skill.ignored;
       await save(state);
       await forget(id);
@@ -98,12 +101,21 @@ function createVersions(options) {
     return { ...result, status: 'available', current: offer.current, latest: offer.latest };
   }
 
+  async function readUpdateDiff(token, file) {
+    const plan = previews.get(token);
+    if (!plan || plan.previewTooLarge) throw new Error(expired);
+    const skill = requireSkill(await read(), plan.id);
+    if (plan.base !== originKey(skill)) throw new Error(expired);
+    const { diff } = await compareFile(skillPath(skill), plan.dir, plan.current, plan.contents, file);
+    return diff;
+  }
+
   async function verify(state, id, token, kind) {
     const skill = requireSkill(state, id);
     const plan = previews.get(token);
     if (!plan || plan.id !== id || plan.base !== originKey(skill) || !kind.includes(plan.kind)) throw new Error(expired);
     if (skill.locked && plan.kind === 'update') throw new Error('Unlock this skill before updating.');
-    if ((await readSkillFiles(skillPath(skill))).digest !== plan.oldDigest) throw new Error('The local skill changed. Open the update preview again.');
+    if ((await readSkillFiles(skillPath(skill))).digest !== plan.current.digest) throw new Error('The local skill changed. Open the update preview again.');
     if ((await readSkillFiles(plan.dir)).digest !== plan.contents.digest) throw new Error('The downloaded update changed. Open the preview again.');
     return { skill, plan };
   }
@@ -120,7 +132,7 @@ function createVersions(options) {
       await fs.mkdir(history, { recursive: true });
       await writeJson(path.join(history, 'version.json'), {
         savedAt: new Date().toISOString(), reason: plan.kind, origin: skill.origin, key: skill.key,
-        description: skill.description, digest: plan.oldDigest, next: plan.contents.digest,
+        description: skill.description, digest: plan.current.digest, next: plan.contents.digest,
       });
       swaps.push({ skill, plan, history });
     }
@@ -132,7 +144,7 @@ function createVersions(options) {
         const target = skillPath(skill);
         const previous = path.join(history, skill.name);
         await fs.rename(target, previous);
-        if ((await readSkillFiles(previous)).digest !== plan.oldDigest) throw new Error('The local skill changed. Open the update preview again.');
+        if ((await readSkillFiles(previous)).digest !== plan.current.digest) throw new Error('The local skill changed. Open the update preview again.');
         await fs.rename(plan.dir, target);
         if ((await readSkillFiles(target)).digest !== plan.contents.digest) throw new Error('The downloaded update changed. Open the preview again.');
         Object.assign(skill, { origin: plan.origin, description: plan.metadata.description });
@@ -248,7 +260,7 @@ function createVersions(options) {
     // A different upstream is a pending update, not the installed revision.
     // Do not claim its revision or overwrite the user's content on attachment.
     const origin = { ...plan.origin, digest: plan.contents.digest };
-    if (plan.oldDigest !== plan.contents.digest) {
+    if (plan.current.digest !== plan.contents.digest) {
       delete origin.revision;
       delete origin.tree;
     }
@@ -283,6 +295,7 @@ function createVersions(options) {
     api: {
       checkUpdates: updates.check,
       previewUpdate: (id) => serialize(() => previewUpdate(id)),
+      readUpdateDiff: (token, file) => serialize(() => readUpdateDiff(token, file)),
       applyUpdate: (id, token) => serialize(() => apply([{ id, token }])),
       applyUpdates: (items) => serialize(() => apply(items)),
       discardUpdate: (token) => serialize(() => discard(token)),

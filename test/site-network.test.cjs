@@ -59,13 +59,14 @@ test('website requests guard redirects, apply timeouts and never attach an accou
   await assert.rejects(read(origin, '/next', 4, AbortSignal.abort()), /website timed out/);
 });
 
-test('concurrent readers share one size limit and failed transfers release the partial bytes', async () => {
-  const budget = { remaining: 7 };
-  const stream = () => [Buffer.alloc(2), Buffer.alloc(2)];
-  const results = await Promise.allSettled([readBytes(stream(), 7, budget), readBytes(stream(), 7, budget)]);
-  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
-  assert.match(results.find(({ status }) => status === 'rejected').reason.message, /size limit/);
-  assert.equal(budget.remaining, 3);
-  assert.equal((await readBytes([Buffer.alloc(3)], 3, budget)).length, 3);
-  assert.equal(budget.remaining, 0);
+test('a growing file skips preview while incomplete source metadata is rejected', async () => {
+  const chunks = [Buffer.from('ab'), Buffer.from('cd')];
+  assert.equal((await readBytes(chunks, 4, { preview: true })).toString(), 'abcd');
+  assert.equal(await readBytes(chunks, 3, { preview: true }), null);
+  await assert.rejects(readBytes(chunks, 3), /source metadata exceeds/);
+  async function* interrupted() {
+    yield chunks[0];
+    throw new Error('Interrupted');
+  }
+  await assert.rejects(readBytes(interrupted(), 4, { preview: true }), /Interrupted/);
 });

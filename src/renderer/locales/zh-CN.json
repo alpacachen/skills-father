@@ -357,6 +357,8 @@
   "Sync includes hidden files and files listed in .gitignore.": "同步包含隐藏文件和 .gitignore 中忽略的文件。",
   "Synced": "同步成功",
   "Too large to preview": "文件过大，无法预览",
+  "This skill is too large to preview.": "技能体积过大，无法预览。",
+  "Too large to preview. You can still update.": "体积过大，无法预览。仍可更新。",
   "Undo": "撤销",
   "Unfollow {repo}": "取消关注 {repo}",
   "Unlock version": "解锁版本",

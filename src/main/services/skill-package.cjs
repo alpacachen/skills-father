@@ -1,14 +1,15 @@
 const fs = require('node:fs/promises');
-const { constants, createReadStream, createWriteStream } = require('node:fs');
+const { constants, createReadStream, createWriteStream, open, close } = require('node:fs');
+const { promisify } = require('node:util');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
-const { headerWindow, maxManifestBytes, parseManifest, readHeader } = require('./skill-manifest.cjs');
-const { fromBuffer } = require('yauzl-promise');
+const { maxManifestBytes, parseManifest, readHeader } = require('./skill-manifest.cjs');
+const { fromBuffer, fromFd } = require('yauzl-promise');
 const { hubManifest } = require('./skillhub.cjs');
 const { tarEntries } = require('./tar-entries.cjs');
 const { websitePackage, writeWebsiteFiles } = require('./site-skills.cjs');
 const {
-  canonical, download, gitSha, ignored, maxPackageBytes, preferredGitHubSkillFolder, readBytes,
+  canonical, download, gitSha, ignored, preferredGitHubSkillFolder, readBytes,
   repository, safePath, skillArchive, slug, sourceKey, validRef, websiteFromKey, websiteSource,
 } = require('./skill-download.cjs');
 
@@ -81,8 +82,11 @@ function skillPresentation(key, upstreamUrl, storedIcon) {
 }
 
 async function readManifest(entry, hubSlug) {
-  if (entry.uncompressedSize > maxPackageBytes) return null;
-  const header = await readHeader(await entry.openReadStream());
+  const stream = await entry.openReadStream();
+  // A partial header read cancels the ZIP pipeline. Let its file reader
+  // release the descriptor before this archive can be closed.
+  const closed = new Promise((resolve) => stream.once('close', resolve));
+  const header = await readHeader(stream).finally(() => closed);
   return parseManifest(header) ?? (hubSlug ? hubManifest(header, hubSlug) : null);
 }
 
@@ -101,20 +105,37 @@ function entryType(entry) {
   return (entry.externalFileAttributes >>> 16) & 0o170000;
 }
 
+async function isGzip(blob) {
+  if (Buffer.isBuffer(blob)) return blob[0] === 0x1f && blob[1] === 0x8b;
+  const file = await fs.open(blob, 'r');
+  try {
+    const { buffer } = await file.read(Buffer.alloc(2));
+    return buffer[0] === 0x1f && buffer[1] === 0x8b;
+  } finally { await file.close(); }
+}
+
+async function openZip(blob) {
+  const options = { strictFilenames: true, supportMacArchive: false };
+  if (Buffer.isBuffer(blob)) return fromBuffer(blob, options);
+  // fromFd owns the descriptor on success. An invalid archive fails before
+  // the caller receives a ZIP object that it could close.
+  const fd = await promisify(open)(blob, 'r');
+  try { return await fromFd(fd, options); }
+  catch (error) {
+    await promisify(close)(fd);
+    throw error;
+  }
+}
+
 async function openArchive(source, blob) {
-  if (blob.length > maxPackageBytes) throw new Error('The skill package or file exceeds the size limit.');
-  const compressedTar = source.provider === 'well-known' && blob[0] === 0x1f && blob[1] === 0x8b;
-  const zip = compressedTar ? await tarEntries(blob) : await fromBuffer(blob, {
-    strictFilenames: true, supportMacArchive: false,
-  }).catch((error) => {
+  const compressedTar = source.provider === 'well-known' && await isGzip(blob);
+  const zip = compressedTar ? await tarEntries(blob) : await openZip(blob).catch((error) => {
     if (source.provider === 'well-known') throw new Error('The website returned an invalid skill archive.');
     throw error;
   });
   try {
     const files = [];
-    let count = 0;
     for await (const entry of zip) {
-      if (++count > 25000) throw new Error('The source archive contains too many files.');
       if (entry.filename.endsWith('/')) continue;
       const filename = source.provider === 'skills-sh' ? entry.filename.slice(entry.filename.indexOf('/') + 1) : entry.filename;
       if (!filename || filename.split('/').some((name) => ignored.has(name))) continue;
@@ -132,11 +153,8 @@ async function listArchive(source, blob) {
   const { zip, manifests } = await openArchive(source, blob);
   try {
     const entries = [];
-    let total = 0;
     for (const { filename, entry } of manifests) {
-      if (!safePath(filename) || entry.uncompressedSize > maxPackageBytes) continue;
-      total += Math.min(entry.uncompressedSize, headerWindow);
-      if (total > maxPackageBytes || entries.length >= 2000) throw new Error('The source archive contains too many files.');
+      if (!safePath(filename)) continue;
       const item = await readManifest(entry);
       if (!item || !safePath(item.metadata.name)) continue;
       const folder = path.posix.dirname(filename);
@@ -194,34 +212,47 @@ async function inspectPackage(source, blob) {
   }
 }
 
+// SkillHub sometimes supplies a slug instead of a name. Patch just that
+// header while streaming the original document, including the rest of its body.
+async function* insertName(input, { offset, bytes }) {
+  for await (const chunk of input) {
+    if (offset === 0) {
+      yield chunk;
+    } else if (offset > chunk.length) {
+      offset -= chunk.length;
+      yield chunk;
+    } else {
+      yield chunk.subarray(0, offset);
+      yield bytes;
+      yield chunk.subarray(offset);
+      offset = 0;
+    }
+  }
+  if (offset) throw new Error('Check the Markdown header and skill name. The YAML header must fit within 128 KiB.');
+}
+
 async function extractSkill(source, blob, destination) {
   const { zip, selected, prefix, files } = await inspectPackage(source, blob);
   try {
-    let total = 0;
-    let written = 0;
-    const paths = new Set();
+    // Validate all paths in the chosen directory before writing any assets.
+    const paths = new Map();
     for (const { filename, entry } of files) {
       if (!filename.startsWith(prefix)) continue;
       const relative = filename.slice(prefix.length);
       if (!safePath(relative) || (entryType(entry) && entryType(entry) !== 0o100000)) throw new Error('The skill package contains an unsupported file path or link.');
-      if (paths.has(relative.normalize('NFC').toLowerCase())) throw new Error('The skill package contains duplicate paths.');
-      paths.add(relative.normalize('NFC').toLowerCase());
-      if (++written > 2000 || total + entry.uncompressedSize > maxPackageBytes) throw new Error('The skill content exceeds the size limit.');
+      const key = relative.normalize('NFC').toLowerCase();
+      if (paths.has(key)) throw new Error('The skill package contains duplicate paths.');
+      paths.set(key, { relative, entry });
+    }
+
+    for (const { relative, entry } of paths.values()) {
       const file = path.join(destination, ...relative.split('/'));
       await fs.mkdir(path.dirname(file), { recursive: true });
       const input = await entry.openReadStream();
+      const output = createWriteStream(file, { flags: 'wx', mode: (entry.externalFileAttributes >>> 16) & 0o100 ? 0o755 : 0o644 });
       if (selected.insertion && entry === selected.entry) {
-        const { offset, bytes } = selected.insertion;
-        const body = await readBytes(input, maxPackageBytes - total - bytes.length);
-        total += body.length + bytes.length;
-        await fs.writeFile(file, Buffer.concat([body.subarray(0, offset), bytes, body.subarray(offset)]), { flag: 'wx' });
-        continue;
-      }
-      input.on('data', (chunk) => {
-        total += chunk.length;
-        if (total > maxPackageBytes) input.destroy(new Error('The skill content exceeds the size limit.'));
-      });
-      await pipeline(input, createWriteStream(file, { flags: 'wx', mode: (entry.externalFileAttributes >>> 16) & 0o100 ? 0o755 : 0o644 }));
+        await pipeline(input, (chunks) => insertName(chunks, selected.insertion), output);
+      } else await pipeline(input, output);
     }
     const origin = source.provider === 'skillhub'
       ? { version: source.version }
@@ -235,15 +266,19 @@ async function extractSkill(source, blob, destination) {
 async function downloadSkill(source, directory) {
   if (source?.provider === 'well-known') {
     const bundle = await websitePackage(source, 'install');
-    const metadata = bundle.blob ? await extractSkill(source, bundle.blob, directory) : await writeWebsiteFiles(bundle, directory);
-    return { ...metadata, origin: { version: bundle.version } };
+    try {
+      const metadata = bundle.archive ? await extractSkill(source, bundle.archive.file, directory) : await writeWebsiteFiles(bundle, directory);
+      return { ...metadata, origin: { version: bundle.version } };
+    } finally { await (bundle.archive ?? bundle).close(); }
   }
-  const { selection, blob, scope } = await skillArchive(source);
-  const metadata = await extractSkill(selection, blob, directory);
-  if (scope) {
-    metadata.origin = { ...scope, ...(source.ref && { ref: source.ref }), ...(source.revision && { revision: source.revision }) };
-  }
-  return metadata;
+  const { selection, file, scope, close } = await skillArchive(source);
+  try {
+    const metadata = await extractSkill(selection, file, directory);
+    if (scope) {
+      metadata.origin = { ...scope, ...(source.ref && { ref: source.ref }), ...(source.revision && { revision: source.revision }) };
+    }
+    return metadata;
+  } finally { await close(); }
 }
 
 /** @returns {Promise<import('../../shared/types').SkillFile>} */
@@ -251,7 +286,8 @@ async function previewFile(file, size, openStream) {
   const imageType = imageTypes[path.extname(file).toLowerCase()];
   const limit = imageType ? maxImageBytes : maxDocumentBytes;
   if (size > limit) return { kind: 'large' };
-  const bytes = await readBytes(await openStream(), limit);
+  const bytes = await readBytes(await openStream(), limit, { preview: true });
+  if (!bytes) return { kind: 'large' };
   if (imageType) return { kind: 'image', url: `data:${imageType};base64,${bytes.toString('base64')}` };
   if (bytes.includes(0)) return { kind: 'binary' };
   try {
@@ -264,19 +300,29 @@ async function previewFile(file, size, openStream) {
 async function readMarketSkill(source) {
   if (source?.provider === 'well-known') {
     const bundle = await websitePackage(source, 'preview');
-    if (bundle.blob) return readArchiveSkill(source, bundle.blob);
+    if (bundle.archive) return previewArchive(source, bundle.archive);
     if (!bundle.files || !bundle.read) throw new Error('Couldn’t find this skill file.');
     return {
       entry: 'SKILL.md', files: bundle.files, close: bundle.close,
       async read(file) {
         if (!bundle.files.includes(file)) throw new Error('Couldn’t find this skill file.');
-        const bytes = await bundle.read(file);
-        return previewFile(file, bytes.length, () => [bytes]);
+        const { file: target } = await bundle.read(file);
+        return previewFile(file, (await fs.stat(target)).size, () => createReadStream(target));
       },
     };
   }
-  const { selection, blob } = await skillArchive(source);
-  return readArchiveSkill(selection, blob);
+  const archive = await skillArchive(source);
+  return previewArchive(archive.selection, archive);
+}
+
+async function previewArchive(selection, archive) {
+  try {
+    const viewer = await readArchiveSkill(selection, archive.file);
+    return { ...viewer, close: () => viewer.close().finally(archive.close) };
+  } catch (error) {
+    await archive.close();
+    throw error;
+  }
 }
 
 async function readArchiveSkill(selection, blob) {
@@ -291,15 +337,25 @@ async function readArchiveSkill(selection, blob) {
       entries.set(relative, entry);
     }
     const entry = selected.filename.slice(prefix.length);
+    const reads = new Set();
+    let closed = false;
     return {
       entry,
       files: [...entries.keys()].sort(),
       async read(file) {
+        if (closed) throw new Error('The skill preview is closed.');
         const item = entries.get(file);
         if (!item) throw new Error('Couldn’t find this skill file.');
-        return previewFile(file, item.uncompressedSize, () => item.openReadStream());
+        const read = previewFile(file, item.uncompressedSize, () => item.openReadStream());
+        reads.add(read);
+        try { return await read; }
+        finally { reads.delete(read); }
       },
-      close: () => zip.close(),
+      async close() {
+        closed = true;
+        await Promise.allSettled(reads);
+        await zip.close();
+      },
     };
   } catch (error) {
     await zip.close();
@@ -322,11 +378,9 @@ async function localSkillLocation(location, allowFlat = false) {
 async function readLocalSkill(location, allowFlat = false) {
   const { root, entry, bundle } = await localSkillLocation(location, allowFlat);
   const files = new Set();
-  let count = 0;
 
   async function walk(dir, prefix = '') {
     for (const item of await fs.readdir(dir, { withFileTypes: true })) {
-      if (++count > 25000) throw new Error('The skill folder contains too many files to preview.');
       const relative = prefix + item.name;
       if (ignored.has(item.name) || !safePath(relative)) continue;
       if (item.isDirectory()) await walk(path.join(dir, item.name), relative + '/');
@@ -360,23 +414,20 @@ async function copyLocalSkill(location, allowFlat, destination) {
     throw new Error('The library folder cannot be imported into itself.');
   }
   const paths = new Set();
-  let total = 0;
 
   async function copy(file, relative, stat) {
     const key = relative.normalize('NFC').toLowerCase();
     if (!stat.isFile() || !safePath(relative)) throw new Error('The skill package contains an unsupported file path or link.');
     if (paths.has(key)) throw new Error('The skill package contains duplicate paths.');
     paths.add(key);
-    if (paths.size > 2000 || total + stat.size > maxPackageBytes) throw new Error('The skill content exceeds the size limit.');
     const target = path.join(staging, ...relative.split('/'));
     await fs.mkdir(path.dirname(target), { recursive: true });
     const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
     try {
       const current = await handle.stat();
       if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino) throw new Error('The original skill files changed. Try again.');
-      const bytes = await readBytes(handle.createReadStream({ autoClose: false }), maxPackageBytes - total);
-      total += bytes.length;
-      await fs.writeFile(target, bytes, { flag: 'wx', mode: stat.mode & 0o100 ? 0o755 : 0o644 });
+      await pipeline(handle.createReadStream({ autoClose: false }),
+        createWriteStream(target, { flags: 'wx', mode: stat.mode & 0o100 ? 0o755 : 0o644 }));
     } finally {
       await handle.close();
     }
@@ -406,5 +457,5 @@ async function copyLocalSkill(location, allowFlat, destination) {
 
 module.exports = {
   download, listArchive, validRef, localManifest, parseManifest, maxManifestBytes, readArchiveSkill, ignored, copyLocalSkill, downloadSkill, extractSkill, installSource, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, readMarketSkill,
-  skillPresentation, sourceKey, safePath, gitSha, maxPackageBytes, preferredGitHubSkillFolder,
+  skillPresentation, sourceKey, safePath, gitSha, preferredGitHubSkillFolder,
 };

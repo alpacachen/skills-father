@@ -172,7 +172,7 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
       else await fs.rm(stage, { recursive: true, force: true });
       throw error;
     }
-    sessions.close(input.token);
+    await sessions.close(input.token);
     await recover(next).catch(() => {});
     return publicState(next);
   }

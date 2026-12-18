@@ -60,6 +60,7 @@ export type FileChange = { path: string; status: 'added' | 'changed' | 'removed'
 export type Comparison = {
   changes: FileChange[];
   diffs: (FileDiff & FileChange)[];
+  previewTooLarge?: boolean;
   modified?: boolean;
 };
 export type VersionPreview = Comparison & { token: string; current?: string; latest?: string; localChanges: boolean };

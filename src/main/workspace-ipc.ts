@@ -45,7 +45,7 @@ export function workspaceHandlers(handle: Register, deps: {
   handle('dropImport', (_, file) => library.inspectLocal(file));
   handle('readImport', (_, token, id) => deps.preview(token, id));
   handle('compareImports', (_, token, id, other) => library.compareImports(token, id, other));
-  handle('closeImport', (_, token) => { library.closeImport(token); });
+  handle('closeImport', (_, token) => library.closeImport(token));
   handle('previewImport', (_, input) => library.previewImport(input, agents()));
   handle('applyImport', (_, input, stamp) => change(library.applyImport(input, agents(), stamp)));
   handle('cleanBroken', ({ sender }, token, id, language) => change(library.cleanBroken(token, id, (file: string) =>

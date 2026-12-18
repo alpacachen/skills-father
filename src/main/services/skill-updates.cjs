@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises');
+const { constants, createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const semver = require('semver');
@@ -6,7 +7,7 @@ const { GitHubRateLimitError } = require('./github-public.cjs');
 const { repositoryTree, websiteFromKey } = require('./skill-download.cjs');
 const { ownerKey, resolveHubRow } = require('./skillhub.cjs');
 const { websitePackage } = require('./site-skills.cjs');
-const { gitSha, ignored, validRef, installSource, maxPackageBytes, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
+const { gitSha, ignored, validRef, installSource, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
 
 function createUpstreamLookup(request = fetch, { background = false } = {}) {
   const requests = new Map();
@@ -115,9 +116,16 @@ function unsupported(message) {
   return Object.assign(new Error(message), { code: 'UNSUPPORTED_SKILL_CONTENT' });
 }
 
+async function skillFileHash(chunks, mode) {
+  const hash = createHash('sha256');
+  for await (const chunk of chunks) hash.update(chunk);
+  return hash.update(mode & 0o100 ? 'x' : '-').digest('hex');
+}
+
 async function readSkillFiles(root, { local = false, flat } = {}) {
   const files = new Map();
   let size = 0;
+  let largestFile = 0;
   async function walk(dir, prefix = '') {
     for (const name of flat ? [flat] : (await fs.readdir(dir)).sort()) {
       if (local && ignored.has(name)) continue;
@@ -128,18 +136,17 @@ async function readSkillFiles(root, { local = false, flat } = {}) {
       if (!flat && stat.isDirectory()) await walk(file, relative + '/');
       else {
         if (!stat.isFile()) throw unsupported('The skill package contains an unsupported file path or link.');
-        if (files.size >= 2000 || size + stat.size > maxPackageBytes) throw unsupported('The skill content exceeds the size limit.');
-        const content = await fs.readFile(file);
-        size += content.length;
-        if (size > maxPackageBytes) throw unsupported('The skill content exceeds the size limit.');
-        files.set(relative, createHash('sha256').update(content).update(stat.mode & 0o100 ? 'x' : '-').digest('hex'));
+        size += stat.size;
+        largestFile = Math.max(largestFile, stat.size);
+        const stream = createReadStream(file, { flags: constants.O_RDONLY | (constants.O_NOFOLLOW || 0) });
+        files.set(relative, await skillFileHash(stream, stat.mode));
       }
     }
   }
   if (!(await fs.lstat(root)).isDirectory()) throw unsupported('The skill package contains an unsupported file path or link.');
   await walk(root);
   const digest = createHash('sha256').update(JSON.stringify([...files])).digest('hex');
-  return { files, digest };
+  return { files, digest, size, largestFile };
 }
 
 /** @returns {{ path: string, status: 'added' | 'changed' | 'removed' }[]} */
@@ -151,4 +158,4 @@ function compareSkillFiles(before, after) {
   }));
 }
 
-module.exports = { createUpstreamLookup, readSkillFiles, compareSkillFiles };
+module.exports = { createUpstreamLookup, readSkillFiles, compareSkillFiles, skillFileHash };

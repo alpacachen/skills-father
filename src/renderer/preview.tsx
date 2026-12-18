@@ -221,6 +221,7 @@ window.skillsFather = {
     status: 'available', token: 'tok', current: '2.2.1', latest: '2.3.0', localChanges: true,
     ...exampleFiles,
   })),
+  readUpdateDiff: async (_, file) => exampleFiles.diffs.find((diff) => diff.path === file) ?? { kind: 'binary' },
   discardSkillUpdate: () => Promise.resolve(),
   applySkillUpdate: () => delay(800).then(() => library),
   install: () => delay(800).then(() => library),

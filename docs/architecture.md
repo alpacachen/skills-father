@@ -30,7 +30,8 @@ flowchart LR
 | `services/sync-review.cjs`, `sensitive.cjs` and `file-diff.cjs` | Upload review, sensitive content checks, conflict copies and bounded text comparisons |
 | `services/cli-server.cjs` and `commands.cjs` | Local socket, short-lived plans and calls into the desktop library |
 | `services/library.cjs` | Persisted library state and the serialized filesystem transitions |
-| `services/skill-download.cjs` | Validated market sources, GitHub folder resolution and bounded downloads |
+| `services/skill-download.cjs` | Validated market sources, GitHub folder resolution and shared downloads |
+| `services/temporary-files.cjs` | Private temporary files, streaming writes and cleanup |
 | `services/github-public.cjs` and `github-directory.cjs` | Anonymous REST cooldowns and the optional Git directory fallback |
 | `services/site-network.cjs` and `site-skills.cjs` | Public HTTPS requests, website discovery, lazy files and content verification |
 | `services/skillhub.cjs` | Publisher verification for incomplete listings and compatibility with slug-only headers |
@@ -61,16 +62,22 @@ Automatic update checks reuse a verified result for five minutes while the skill
 
 During a rate limit an interactive request can use an existing Git executable for a shallow, bare, blobless clone of the public repository. Read only Git object IDs and directory entries, in a temporary home with no user configuration, credential helpers or hooks. Discard the temporary directory after every attempt. A pinned revision must match the commit or root tree that Git returned. Never substitute a moving branch for a pinned revision. Background update lookups must not launch Git for every installed repository during a rate limit.
 
-If the tree API cannot resolve a folder or the archive host cannot serve a tree, the repository ZIP goes through the existing manifest selector. Whole-repository imports still inspect all skills. SkillHub uses its versioned package. Concurrent requests share the transfer, while each preview owns its own ZIP reader. All paths keep the size, entry count and path checks.
+If the tree API cannot resolve a folder or the archive host cannot serve a tree, the repository ZIP goes through the existing manifest selector. Whole-repository imports still inspect all skills. SkillHub uses its versioned package. Concurrent requests share the transfer, while each preview owns its own ZIP reader.
+
+GitHub and SkillHub ZIP transfers stream to a private temporary file. The 40-second idle timer resets as bytes arrive. The final reader releases the file. Repository and local ZIP scans retain an immutable copy until the session closes, expires or is evicted. Check the selected folder for unsafe paths, links and duplicates before writing files into staging.
+
+Update previews stream every supported file into its hash. The directory digests determine equality. A changed skill over a [preview threshold](workflows.md#track-the-right-source) returns `previewTooLarge` with empty change and diff lists and a usable staging token. Keep the same local edit, digest and rollback checks for these updates.
+
+For other comparisons, send a bounded set of line diffs first. On a later file request, the main process checks the active preview token, restricts the path to files with different recorded hashes and verifies the bytes against those hashes. Both reads apply the same size and sensitive-content checks.
 
 ### Website listings on skills.sh
 
 A publisher can be a domain or a GitHub repository. A website skill keeps its own `well-known:<host>/<skill>` key throughout bookmarks, deployment, updates and sync. Never infer identity from a display name. A topic URL containing `/site/<host>/<skill>` identifies a website too.
 
 1. Look up `/.well-known/agent-skills/index.json`, then the legacy `/.well-known/skills/index.json`. A publisher may use a project subdirectory. Read the path from the [skills.sh install URL](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) only when the domain matches. Treat page content as text and never execute a command.
-2. The [discovery format](https://github.com/cloudflare/agent-skills-discovery-rfc) uses a single document or archive with a SHA-256 digest. Resolve relative URLs against the index and verify the bytes before parsing. Parse ZIP and bounded gzip tar entries in memory. File writes go through the library staging area.
+2. The [discovery format](https://github.com/cloudflare/agent-skills-discovery-rfc) uses a single document or archive with a SHA-256 digest. Resolve relative URLs against the index and verify the bytes before parsing. Read ZIP files from disk. Stream gzip tar bodies to generated filenames so entries can be reopened safely.
 3. Legacy file lists load `SKILL.md` first. The viewer can request only listed files. Installation waits for every entry. Updates hash the ordered paths and file contents, including attachments. If the upstream version changes between checking and staging, require a new check.
-4. Use public HTTPS with no account credentials. Filter addresses during connection establishment and check the origin of every redirect. Keep the file count and aggregate size limits across concurrent downloads. If a listing disappears, link to its market page and leave the installed copy alone.
+4. Use public HTTPS with no account credentials. Filter addresses during connection establishment and check the origin of every redirect. Keep discovery metadata bounded and stream attachments to disk. If a listing disappears, link to its market page and leave the installed copy alone.
 
 ### SkillHub
 

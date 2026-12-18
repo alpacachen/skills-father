@@ -55,6 +55,7 @@ const api: DesktopApi = {
   openPreviewLink: (href) => invoke('openPreviewLink', href),
   checkSkillUpdates: (mode) => invoke('checkSkillUpdates', mode),
   previewSkillUpdate: (id) => invoke('previewSkillUpdate', id),
+  readUpdateDiff: (token, file) => invoke('readUpdateDiff', token, file),
   discardSkillUpdate: (token) => invoke('discardSkillUpdate', token),
   applySkillUpdate: (id, token) => invoke('applySkillUpdate', id, token),
   install: (source, tag) => invoke('install', source, tag),

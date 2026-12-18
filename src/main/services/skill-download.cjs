@@ -1,15 +1,15 @@
 const path = require('node:path');
 const { publicGitHub, GitHubRateLimitError } = require('./github-public.cjs');
 const publicGit = require('./github-directory.cjs');
+const { temporaryFile } = require('./temporary-files.cjs');
 
 const part = '[A-Za-z0-9][A-Za-z0-9._-]{0,127}';
 const repository = new RegExp(`^${part}/${part}$`);
 const canonical = new RegExp(`^@${part}/${part}$`);
 const slug = new RegExp(`^${part}$`);
 const gitSha = /^[a-f0-9]{40}$/i;
-const maxPackageBytes = 64 * 1024 * 1024;
 const maxTreeBytes = 8 * 1024 * 1024;
-const downloadTimeout = 40_000;
+const idleTimeout = 40_000;
 const ignored = new Set(['.git', 'node_modules', '__MACOSX']);
 
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -58,23 +58,20 @@ function validRef(ref) {
     && ref.split('/').every((part) => slug.test(part) && !part.includes('..') && !part.endsWith('.lock'));
 }
 
-async function readBytes(stream, limit, budget) {
+// Only discovery metadata and displayable content are buffered in memory.
+// Package downloads always use a file stream.
+async function readBytes(stream, limit, { preview = false } = {}) {
   const chunks = [];
   let size = 0;
-  try {
-    for await (const chunk of stream) {
-      if (size + chunk.length > limit || (budget && chunk.length > budget.remaining)) {
-        throw new Error('The skill package or file exceeds the size limit.');
-      }
-      if (budget) budget.remaining -= chunk.length;
-      size += chunk.length;
-      chunks.push(chunk);
+  for await (const chunk of stream) {
+    size += chunk.length;
+    if (size > limit) {
+      if (preview) return null;
+      throw new Error('The source metadata exceeds the size limit.');
     }
-    return Buffer.concat(chunks, size);
-  } catch (error) {
-    if (budget) budget.remaining += size;
-    throw error;
+    chunks.push(chunk);
   }
+  return Buffer.concat(chunks, size);
 }
 
 async function githubTree(repo, ref, signal, recursive = false, request = fetch) {
@@ -146,7 +143,7 @@ async function resolveScope({ repo, skill, folder, revision, ref = 'HEAD' }) {
   return typeof tree === 'string' && gitSha.test(tree) ? { folder: match, tree } : null;
 }
 
-async function fetchArchive(source, request, signal) {
+async function fetchArchive(source, request, signal, idle) {
   const options = { signal, redirect: 'manual' };
   let response;
   if (source.provider === 'skillhub') {
@@ -171,12 +168,15 @@ async function fetchArchive(source, request, signal) {
     await response.body?.cancel();
     throw Object.assign(new Error('Couldn’t download this skill.'), { status: response.status });
   }
-  return readBytes(response.body, maxPackageBytes);
+  return temporaryFile(response.body, { signal, onChunk: () => idle.refresh() });
 }
 
-async function download(source, request = fetch, signal = AbortSignal.timeout(downloadTimeout)) {
+async function download(source, request = fetch) {
+  const stalled = new AbortController();
+  const { signal } = stalled;
+  const idle = setTimeout(() => stalled.abort(), idleTimeout).unref();
   try {
-    return await fetchArchive(source, request, signal);
+    return await fetchArchive(source, request, signal, idle);
   } catch (error) {
     const host = source.provider === 'skillhub' ? 'SkillHub' : 'GitHub';
     if (signal.aborted || error.name === 'TimeoutError' || error.cause?.code === 'UND_ERR_CONNECT_TIMEOUT') {
@@ -186,25 +186,26 @@ async function download(source, request = fetch, signal = AbortSignal.timeout(do
       throw new Error(`Couldn’t reach ${host}. Check your network or proxy and try again.`);
     }
     throw error;
+  } finally {
+    clearTimeout(idle);
   }
 }
 
 async function loadArchive(source) {
-  const signal = AbortSignal.timeout(downloadTimeout);
   if (source.provider === 'skills-sh') {
     // The public tree API can be unavailable or rate-limited while the original ZIP still works.
     const scope = await resolveScope(source).catch(() => null);
     if (scope) {
       try {
-        const blob = await download({ ...source, revision: scope.tree }, fetch, signal);
+        const archive = await download({ ...source, revision: scope.tree });
         // GitHub archives a tree at the ZIP root. Keep the upstream folder for update checks.
-        return { selection: { ...source, folder: '' }, blob, scope };
+        return { selection: { ...source, folder: '' }, archive, scope };
       } catch (error) {
         if (![404, 422].includes(error.status)) throw error;
       }
     }
   }
-  return { selection: source, blob: await download(source, fetch, signal) };
+  return { selection: source, archive: await download(source) };
 }
 
 const pending = new Map();
@@ -222,11 +223,24 @@ async function skillArchive(source) {
   const { provider, repo, skill, folder, ref, revision, name, version } = source;
   const selection = provider === 'skillhub' ? { provider, name, version } : { provider, repo, skill, folder, ref, revision };
   const key = JSON.stringify(selection);
-  if (!pending.has(key)) pending.set(key, loadArchive(selection).finally(() => pending.delete(key)));
-  return pending.get(key);
+  if (!pending.has(key)) {
+    pending.set(key, { users: 0, result: loadArchive(selection).finally(() => pending.delete(key)) });
+  }
+  const transfer = pending.get(key);
+  transfer.users++;
+  const { archive, ...details } = await transfer.result;
+  let released = false;
+  return {
+    ...details, file: archive.file,
+    async close() {
+      if (released) return;
+      released = true;
+      if (--transfer.users === 0) await archive.close();
+    },
+  };
 }
 
 module.exports = {
-  canonical, download, gitSha, ignored, maxPackageBytes, preferredGitHubSkillFolder, readBytes,
+  canonical, download, gitSha, ignored, preferredGitHubSkillFolder, readBytes,
   repository, repositoryTree, safePath, siteHost, skillArchive, slug, sourceKey, validRef, websiteFromKey, websiteSource,
 };

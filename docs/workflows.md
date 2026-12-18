@@ -21,7 +21,8 @@ Moving a skill previews the changes across presets. An agent with both presets k
 - For a new copy, drop a folder or ZIP on Marketplace, use **Import**, or submit `owner/repo`, a public GitHub repository URL or a directory URL. Pick the entries and one preset. A regular file import leaves the supplied folder or ZIP in place.
 - To transfer existing installations, use **Library → Organize**. Paths that resolve to one skill are grouped. Content-equivalent copies can be adopted together. Review the paths, especially when another agent also reads them. For different versions of the same name, compare them and choose one. The unique selection shortcut skips ambiguous names.
 - An eligible original directory goes to the system trash after a successful transfer. For a link, only the link is removed. Shared locations marked **Copy only** stay intact. An active preset creates a managed link. With the preset off, that agent loses the selected installation unless the entire preset is enabled during import.
-- The 128 KiB limit applies to the YAML header of `SKILL.md`. The Markdown body is copied in full within the 64 MiB skill limit, even when the 1 MiB text preview limit is exceeded. Invalid or missing manifests are reported separately. Removing a broken link requires a new filesystem check. Never clean a shared reader's path on behalf of its owner.
+- A skill can be installed or updated even when it is too large to preview. The 128 KiB limit applies to the YAML header of `SKILL.md`. The Markdown body is copied in full even when it exceeds the 1 MiB text preview limit.
+- Invalid or missing manifests are reported separately. Removing a broken link requires a new filesystem check. Never clean a shared reader's path on behalf of its owner.
 
 Each import scan lasts up to 30 minutes. Up to four scans can be held at once. Use batches of at most 250 skills. If the input changed, reopen the scan. The library rejects conflicting existing files.
 
@@ -29,7 +30,9 @@ Each import scan lasts up to 30 minutes. Up to four scans can be held at once. U
 
 **Connect source** opens a public GitHub repository and compares the selected upstream folder with the local skill. Suggestions can come from Git, an installation lockfile or the local Skills Manager database. They need confirmation. The manifest name must match. Connecting updates source metadata and preserves the current files, ID, preset and links. A different upstream version can then be reviewed in **Update center**.
 
-A lock excludes a skill from update checks until unlocked. Ignoring a release suppresses only that release. Review changes to scripts as well as Markdown. Binary, sensitive, large and truncated comparisons have explicit states. Read local edits before including them in a batch. The app verifies all selected previews before replacing any skill.
+A lock excludes a skill from update checks until unlocked. Ignoring a release suppresses only that release. Review changes to scripts as well as Markdown. For long lists, search by path and expand a file to read its diff. Binary, sensitive, large and truncated comparisons have explicit states.
+
+If either version exceeds 256 MiB, contains a file over 64 MiB or contains more than 10,000 files, the review shows a short notice in place of the diff. You can still confirm the update or restore. A skill with local edits stays unchecked until you select it. The app verifies all selected versions before replacing any files.
 
 **Version history** keeps local snapshots under `library/previous` for updates, restores and supported incoming changes to existing skills. Restoring saves the displaced version. It preserves the current preset and links. Use the Git history for deleted skills, unsupported file layouts or a different device. Bookmarks, followed repositories, conflict copies and local history are device-specific. Repository watches compare the default branch on startup, on request and every six hours while the app is open. Following a repository never installs its additions automatically.
 

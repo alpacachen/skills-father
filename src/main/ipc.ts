@@ -183,6 +183,7 @@ export function registerIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, s
   });
   handle('checkSkillUpdates', (_, mode) => library.checkUpdates(mode));
   handle('previewSkillUpdate', (_, id) => library.previewUpdate(id));
+  handle('readUpdateDiff', (_, token, file) => library.readUpdateDiff(token, file));
   handle('discardSkillUpdate', (_, token) => library.discardUpdate(token));
   handle('applySkillUpdate', async (_, id, token) => {
     const state = await library.applyUpdate(id, token);
