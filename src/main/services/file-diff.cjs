@@ -17,13 +17,17 @@ function tooLargeToPreview(snapshot) {
 // Display data is bounded independently of the hashes used to approve writes.
 // Missing, binary and oversized files still participate in every comparison.
 function lineDiff(left, right) {
-  if (left.length + right.length > maxDiffBytes) return { kind: 'large' };
+  const bytes = left.length + right.length;
+  if (bytes > maxDiffBytes) return { kind: 'large' };
   if (left.includes(0) || right.includes(0)) return { kind: 'binary' };
   if (left.equals(right)) return { kind: 'mode' };
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let chunks;
   try {
-    chunks = diffLines(decoder.decode(left), decoder.decode(right), { timeout: 80, maxEditLength: 2500 });
+    // Tiny inputs already bound the work. A scheduling pause during a cold
+    // start can otherwise exhaust the time budget on a one-line edit.
+    const timeout = bytes > 1024 ? 80 : undefined;
+    chunks = diffLines(decoder.decode(left), decoder.decode(right), { timeout, maxEditLength: 2500 });
   } catch { return { kind: 'binary' }; }
   if (!chunks) return { kind: 'large' };
   let a = 1;

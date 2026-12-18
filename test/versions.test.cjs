@@ -87,6 +87,16 @@ test('restore keeps version history, preset links and the ability to undo the re
   assert.match(await fs.readFile(place('codex', 'one', 'SKILL.md'), 'utf8'), /Release 2/);
 });
 
+test('a scheduling pause cannot hide a small change in version history', (t) => {
+  let time = 0;
+  t.mock.method(Date, 'now', () => time += 90);
+  const diff = lineDiff(Buffer.from('Title\nRelease 1\n'), Buffer.from('Title\nRelease 2\n'));
+  assert.equal(diff.kind, 'text');
+  assert(diff.lines.some((line) => line.kind === 'add' && line.text === 'Release 2'));
+  // Keep a time budget for expensive comparisons.
+  assert.equal(lineDiff(Buffer.from('old\n'.repeat(1000)), Buffer.from('new\n'.repeat(1000))).kind, 'large');
+});
+
 test('a skipped preview is still an update, with edit detection, integrity checks and restore', async (t) => {
   const { library, root, place, install } = await workspace(t, {
     fetchSkill: async ({ skill, version = '1' }, dir) => {
