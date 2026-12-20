@@ -107,16 +107,24 @@ export default function SkillDocument({ load, listingUrl }: { load: () => Promis
     );
   }
 
+  function retry() {
+    setPreview(null);
+    setSelection(null);
+    setLoadError('');
+    setAttempt((value) => value + 1);
+  }
+
+  const listingLink = listingUrl && (
+    <Button size="sm" variant="ghost" onClick={() => { void window.skillsFather.openPreviewLink(listingUrl).catch(() => {}); }}>
+      {t('View on skills.sh')}
+    </Button>
+  );
   if (loadError) return (
     <div className="empty">
       <p className="meta" role="alert">{localizeNotice(loadError, language)}</p>
       <div className="preview-retry">
-        <Button size="sm" onClick={() => { setLoadError(''); setAttempt((value) => value + 1); }}>{t('Retry')}</Button>
-        {listingUrl && (
-          <Button size="sm" variant="ghost" onClick={() => { void window.skillsFather.openPreviewLink(listingUrl).catch(() => {}); }}>
-            {t('View on skills.sh')}
-          </Button>
-        )}
+        <Button size="sm" onClick={retry}>{t('Retry')}</Button>
+        {listingLink}
       </div>
     </div>
   );
@@ -126,8 +134,10 @@ export default function SkillDocument({ load, listingUrl }: { load: () => Promis
   const files = new Set(preview.files);
   const ordered = [preview.entry, ...preview.files.filter((filePath) => filePath !== preview.entry)];
   const visible = ordered.filter((filePath) => filePath.toLowerCase().includes(query.trim().toLowerCase()));
-  const markdown = file?.kind === 'text' && /\.(md|markdown)$/i.test(path)
-    ? file.text.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '') : null;
+  const excerpt = file?.kind === 'market-preview';
+  const markdown = excerpt ? file.text
+    : file?.kind === 'text' && /\.(md|markdown)$/i.test(path)
+      ? file.text.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '') : null;
 
   return (
     <div className={preview.files.length > 1 ? 'preview preview--files' : 'preview'}>
@@ -152,6 +162,13 @@ export default function SkillDocument({ load, listingUrl }: { load: () => Promis
         </nav>
       )}
       <section className="reader" ref={reader} aria-label={path}>
+        {excerpt && (
+          <div className="listing-preview">
+            <span role="status">{t('Showing a skills.sh preview. Source files are unavailable.')}</span>
+            <Button size="sm" onClick={retry}>{t('Retry')}</Button>
+            {listingLink}
+          </div>
+        )}
         {path !== preview.entry && <div className="skill-file-heading">{path}</div>}
         {error ? (
           <div className="empty">

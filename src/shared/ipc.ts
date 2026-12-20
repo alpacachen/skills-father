@@ -44,6 +44,7 @@ export const channels = {
   trashAgentSkill: 'agents:trash-skill',
   marketCategories: 'market:categories',
   searchMarket: 'market:search',
+  // Only market previews may supply a read-only excerpt instead of a publisher file.
   readMarketSkill: 'market:read-skill',
   library: 'library:list',
   readLibrarySkill: 'library:read-skill',

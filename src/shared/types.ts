@@ -92,6 +92,7 @@ export type SkillUpdatePreview =
 
 export type SkillFile =
   | { kind: 'text'; text: string }
+  | { kind: 'market-preview'; text: string }
   | { kind: 'image'; url: string }
   | { kind: 'large' | 'binary' };
 

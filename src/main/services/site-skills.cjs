@@ -3,7 +3,8 @@ const fs = require('node:fs/promises');
 const { constants, createReadStream } = require('node:fs');
 const path = require('node:path');
 const site = require('./site-network.cjs');
-const { ignored, safePath, websiteSource } = require('./skill-download.cjs');
+const { websiteListing } = require('./site-listing.cjs');
+const { ignored, readBytes, safePath, websiteSource } = require('./skill-download.cjs');
 const { temporaryFolder, writeStream } = require('./temporary-files.cjs');
 const { readHeader, parseManifest } = require('./skill-manifest.cjs');
 
@@ -13,41 +14,34 @@ const wrongSkill = 'The website returned a different skill. Check the source and
 const changed = 'The upstream files changed. Check for skill updates again.';
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-async function listingPath(origin, name, signal) {
-  // The leaderboard only reports a host. The original install URL can include a project path.
-  const host = new URL(origin).hostname;
-  const page = await site.read('https://www.skills.sh', `/site/${host}/${name}`, 2 * 1024 * 1024, signal);
-  const href = page.toString('utf8').match(/npx skills add (https:\/\/[^<\s"']+)<\/code>/)?.[1];
-  if (!href) return '';
-  const url = site.siteUrl(origin, href);
-  const path = url.pathname.replace(/\/+$/, '');
-  return !url.search && /^\/[\w./-]+$/.test(path) && safePath(path.slice(1)) ? path : '';
-}
-
-async function discover(origin, name, base = '', signal = AbortSignal.timeout(15000)) {
+async function discover(origin, name, listing, base = '', signal = AbortSignal.timeout(15000)) {
   // Some legacy hosts respond with an HTML landing page at the newer path.
   let listed = false;
   for (const directory of ['agent-skills', 'skills']) {
     const root = `${base}/.well-known/${directory}/`;
-    let index;
+    let result;
     try {
-      const data = await site.read(origin, root + 'index.json', 2 * 1024 * 1024, signal);
-      index = JSON.parse(data.toString('utf8'));
+      result = await site.read(origin, root + 'index.json', async (stream, indexUrl) => ({
+        indexUrl,
+        index: JSON.parse((await readBytes(stream, 2 * 1024 * 1024)).toString('utf8')),
+      }), signal);
     } catch (error) {
       if (error instanceof SyntaxError || [404, 410].includes(error.status)) continue;
       throw error;
     }
+    const { index, indexUrl } = result;
     if (!Array.isArray(index?.skills)) continue;
     listed = true;
     const matches = index.skills.filter((item) => item?.name === name);
     if (matches.length > 1) throw new Error(invalidIndex);
-    if (matches.length) return { root, entry: matches[0] };
+    if (matches.length) return { indexUrl, entry: matches[0] };
   }
   if (!base) {
-    const prefix = await listingPath(origin, name, signal).catch(() => '');
-    if (prefix) return discover(origin, name, prefix, signal);
+    const prefix = await listing.installPath({ signal }).catch(() => '');
+    if (prefix) return discover(origin, name, listing, prefix, signal);
   }
-  throw new Error(listed ? 'The website no longer lists this skill.' : invalidIndex);
+  if (listed) throw new Error('The website no longer lists this skill.');
+  throw new site.WebsiteUnavailableError(invalidIndex);
 }
 
 function listedFiles(files) {
@@ -77,15 +71,27 @@ function verifyVersion(expected, actual) {
 async function websitePackage(source, mode) {
   const selected = websiteSource(source.host, source.skill);
   if (!selected) throw new Error('This skill has no usable installation source.');
-  const origin = `https://${selected.host}`;
-  const { root, entry } = await discover(origin, selected.skill);
+  const listing = websiteListing(selected.host, selected.skill);
+  try {
+    const location = await discover(`https://${selected.host}`, selected.skill, listing);
+    return await loadPackage(source, location, mode);
+  } catch (error) {
+    // A marketplace excerpt is never an install source or an update candidate.
+    if (mode !== 'preview' || !(error instanceof site.WebsiteUnavailableError)) throw error;
+    const marketPreview = await listing.preview().catch(() => '');
+    if (!marketPreview) throw error;
+    return { marketPreview };
+  }
+}
+
+async function loadPackage(source, { indexUrl, entry }, mode) {
+  const root = new URL('.', indexUrl);
   let endpoint;
   let version;
   if (entry.type !== undefined || entry.url !== undefined || entry.digest !== undefined) {
     if (!['archive', 'skill-md'].includes(entry.type) || typeof entry.url !== 'string'
       || !entry.url || typeof entry.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(entry.digest)) throw new Error(invalidIndex);
-    const location = URL.parse(entry.url, origin + root);
-    endpoint = site.siteUrl(origin, location?.href).href;
+    endpoint = site.publicUrl(indexUrl, entry.url);
     version = entry.digest.slice(7);
     verifyVersion(source.version, version);
     if (mode === 'check') return { version };
@@ -106,10 +112,10 @@ async function websitePackage(source, mode) {
   function read(file) {
     if (!files.includes(file)) throw new Error('Couldn’t find this skill file.');
     if (!pending.has(file)) {
-      const url = endpoint || root + selected.skill + '/' + file.split('/').map(encodeURIComponent).join('/');
+      const url = endpoint?.href ?? root.pathname + source.skill + '/' + file.split('/').map(encodeURIComponent).join('/');
       const target = path.join(storage.directory, String(serial++));
       const signal = controller.signal;
-      pending.set(file, site.read(origin, url, async (stream) => {
+      pending.set(file, site.read((endpoint ?? root).origin, url, async (stream) => {
         const hash = createHash('sha256');
         await writeStream(stream, target, { signal, onChunk: (chunk) => hash.update(chunk) });
         return { file: target, digest: hash.digest('hex') };
@@ -126,7 +132,7 @@ async function websitePackage(source, mode) {
     const first = await read('SKILL.md');
     if (endpoint && first.digest !== version) throw new Error('The downloaded skill does not match the website’s checksum.');
     if (entry.type === 'archive') return { archive: { file: first.file, close }, version };
-    const metadata = await manifest(first.file, selected.skill);
+    const metadata = await manifest(first.file, source.skill);
     if (mode === 'preview' || endpoint) return { files, read, close, metadata, version };
 
     // Legacy indexes lack a package hash. Include attachments in the version, even if SKILL.md is unchanged.

@@ -1,0 +1,7 @@
+{
+  "well-known:smithery.ai/frontend-design": {
+    "installPath": "/skills/DennisLiuCk/frontend-design",
+    "repo": "DennisLiuCk/claude-plugin-marketplace",
+    "folder": "plugins/frontend-design/skills/frontend-design"
+  }
+}

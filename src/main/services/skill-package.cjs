@@ -8,6 +8,7 @@ const { fromBuffer, fromFd } = require('yauzl-promise');
 const { hubManifest } = require('./skillhub.cjs');
 const { tarEntries } = require('./tar-entries.cjs');
 const { websitePackage, writeWebsiteFiles } = require('./site-skills.cjs');
+const { reviewedRepository } = require('./site-listing.cjs');
 const {
   canonical, download, gitSha, ignored, preferredGitHubSkillFolder, readBytes,
   repository, safePath, skillArchive, slug, sourceKey, validRef, websiteFromKey, websiteSource,
@@ -200,7 +201,7 @@ async function inspectPackage(source, blob) {
     }
     if (matched.length !== 1) throw new Error('Couldn’t identify a single matching skill in the package.');
     const selected = matched[0];
-    if (source.provider === 'well-known' && selected.metadata.name !== expected) {
+    if ((source.provider === 'well-known' || source.requireName) && selected.metadata.name !== expected) {
       throw new Error('The website returned a different skill. Check the source and try again.');
     }
     const folder = path.posix.dirname(selected.filename);
@@ -297,9 +298,34 @@ async function previewFile(file, size, openStream) {
   }
 }
 
+function listingPreview(text) {
+  return {
+    entry: 'skills.sh', files: [],
+    /** @returns {Promise<import('../../shared/types').SkillFile>} */
+    async read(file) {
+      if (file !== 'skills.sh') throw new Error('Couldn’t find this skill file.');
+      return { kind: 'market-preview', text };
+    },
+  };
+}
+
 async function readMarketSkill(source) {
+  const upstream = reviewedRepository(source);
+  if (upstream) {
+    await upstream.verify();
+    let archive;
+    try {
+      archive = await skillArchive(upstream.target);
+    } catch (error) {
+      const excerpt = await upstream.preview().catch(() => '');
+      if (!excerpt) throw error;
+      return listingPreview(excerpt);
+    }
+    return previewArchive({ ...archive.selection, requireName: true }, archive);
+  }
   if (source?.provider === 'well-known') {
     const bundle = await websitePackage(source, 'preview');
+    if (bundle.marketPreview) return listingPreview(bundle.marketPreview);
     if (bundle.archive) return previewArchive(source, bundle.archive);
     if (!bundle.files || !bundle.read) throw new Error('Couldn’t find this skill file.');
     return {

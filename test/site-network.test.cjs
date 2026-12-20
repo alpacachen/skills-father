@@ -4,12 +4,12 @@ const dns = require('node:dns');
 const https = require('node:https');
 const { Readable } = require('node:stream');
 const { EventEmitter } = require('node:events');
-const { publicLookup, read, siteUrl } = require('../src/main/services/site-network.cjs');
+const { publicLookup, read, readListing, siteUrl } = require('../src/main/services/site-network.cjs');
 const { readBytes } = require('../src/main/services/skill-download.cjs');
 
 const origin = 'https://tools.example.org';
 
-test('website artifact URLs must stay on the public HTTPS origin without credentials', () => {
+test('an initial website request must stay on the selected public HTTPS origin without credentials', () => {
   for (const path of ['http://tools.example.org/skill', '//other.example.org/skill', 'https://me@tools.example.org/',
     'https://tools.example.org:3000/skill', 'data:text/plain,content', 'file:///tmp/example', 'https://127.0.0.1/file']) {
     assert.throws(() => siteUrl(origin, path), /unsafe address/);
@@ -26,13 +26,13 @@ test('the connection lookup filters local IPv4, mapped IPv4 and private IPv6 add
   });
   const lookup = (all) => new Promise((resolve, reject) => publicLookup('tools.example.org', { all },
     (error, value) => error ? reject(error) : resolve(value)));
-  await assert.rejects(lookup(true), /unsafe address/);
+  await assert.rejects(lookup(true), /public address/);
   answers = [...answers, '1.1.1.1'];
   assert.deepEqual(await lookup(true), [{ address: '1.1.1.1', family: 4 }]);
   assert.equal(await lookup(false), '1.1.1.1');
 });
 
-test('website requests guard redirects, apply timeouts and never attach an account', async (t) => {
+test('website requests follow public HTTPS redirects, apply timeouts and never attach an account', async (t) => {
   let target = 'next';
   const requests = [];
   t.mock.method(https, 'get', (url, options, callback) => {
@@ -52,11 +52,74 @@ test('website requests guard redirects, apply timeouts and never attach an accou
   });
   assert.equal((await read(origin, '/start', 4)).toString(), 'text');
   assert.deepEqual(requests, [origin + '/start', origin + '/next']);
-  target = 'https://other.example.org/';
-  await assert.rejects(read(origin, '/start', 4), /unsafe address/);
-  assert.equal(requests.length, 3);
+  target = 'https://cdn.example.org/files/document.md?version=1';
+  assert.equal((await read(origin, '/start', 4)).toString(), 'text');
+  assert.equal(requests.at(-1), target);
+  for (target of ['http://cdn.example.org/file', 'https://127.0.0.1/', 'https://[::1]/', 'https://host.local/',
+    'https://other.example.org:8000/file', 'https://user:pass@other.example.org/', 'file:///tmp/file', 'https://[']) {
+    const before = requests.length;
+    await assert.rejects(read(origin, '/start', 4), /unsafe address/);
+    assert.equal(requests.length, before + 1);
+  }
   await assert.rejects(read(origin, '/next', 3), /size limit/);
   await assert.rejects(read(origin, '/next', 4, AbortSignal.abort()), /website timed out/);
+});
+
+test('a redirected index reports its final address and validates relative hops against the previous response', async (t) => {
+  const targets = ['https://www.tools.example.org/catalog/begin', '../skills/index.json'];
+  const seen = [];
+  t.mock.method(https, 'get', (url, options, callback) => {
+    assert.equal(options.lookup, publicLookup);
+    seen.push(url.href);
+    const res = Readable.from([Buffer.from('{}')]);
+    res.statusCode = targets.length ? 308 : 200;
+    res.headers = { location: targets.shift() };
+    queueMicrotask(() => callback(res));
+    return new EventEmitter();
+  });
+  const final = await read(origin, '/start', (_stream, url) => url.href);
+  assert.deepEqual(seen, [origin + '/start', 'https://www.tools.example.org/catalog/begin', 'https://www.tools.example.org/skills/index.json']);
+  assert.equal(final, seen.at(-1));
+});
+
+test('Given a redirect loop When opening a listing Then stop after three redirects', async (t) => {
+  let requests = 0;
+  t.mock.method(https, 'get', (_url, _options, callback) => {
+    requests++;
+    const response = Readable.from([]);
+    response.statusCode = 302;
+    response.headers = { location: 'https://cdn.example.org/again' };
+    queueMicrotask(() => callback(response));
+    return new EventEmitter();
+  });
+  await assert.rejects(read(origin, '/start', 100), { status: 302 });
+  assert.equal(requests, 4);
+});
+
+test('Given a publisher failure When fetching a preview Then only request the exact skills.sh listing without redirects or credentials', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://www.skills.sh/site/tools.example.org/notes');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.headers.Authorization, undefined);
+    return new Response('<p>Listing</p>');
+  });
+  assert.equal((await readListing('tools.example.org', 'notes')).toString(), '<p>Listing</p>');
+  await assert.rejects(readListing('tools.example.org/other', 'notes'), /unsafe address/);
+  await assert.rejects(readListing('tools.example.org', '../wrong'), /unsafe address/);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('a synthetic proxy address can use a public DNS answer but is never passed directly to the socket', async (t) => {
+  t.mock.method(dns, 'lookup', (_host, _options, callback) => callback(null, [{ address: '198.18.0.12', family: 4 }]));
+  const answers = ['192.168.1.1', '1.1.1.1'];
+  t.mock.method(dns.promises, 'resolve4', async () => answers);
+  t.mock.method(dns.promises, 'resolve6', async () => ['::1']);
+  const lookup = () => new Promise((resolve, reject) => publicLookup('tools.example.org', { all: true },
+    (error, value) => error ? reject(error) : resolve(value)));
+  assert.deepEqual(await lookup(), [{ address: '1.1.1.1', family: 4 }]);
+  answers.pop();
+  await assert.rejects(lookup(), /public address/i);
 });
 
 test('a growing file skips preview while incomplete source metadata is rejected', async () => {

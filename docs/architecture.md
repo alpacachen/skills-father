@@ -33,7 +33,7 @@ flowchart LR
 | `services/skill-download.cjs` | Validated market sources, GitHub folder resolution and shared downloads |
 | `services/temporary-files.cjs` | Private temporary files, streaming writes and cleanup |
 | `services/github-public.cjs` and `github-directory.cjs` | Anonymous REST cooldowns and the optional Git directory fallback |
-| `services/site-network.cjs` and `site-skills.cjs` | Public HTTPS requests, website discovery, lazy files and content verification |
+| `services/site-network.cjs`, `site-skills.cjs` and `site-listing.cjs` | Public HTTPS requests, website discovery, verified files and market excerpts |
 | `services/skillhub.cjs` | Publisher verification for incomplete listings and compatibility with slug-only headers |
 | `services/skill-package.cjs` and `tar-entries.cjs` | Manifest selection, archive extraction and preview file safety |
 | `services/app-updates.cjs` | Desktop update states, Windows feed validation and manual recovery |
@@ -80,9 +80,16 @@ For other comparisons, send a bounded set of line diffs first. On a later file r
 A publisher can be a domain or a GitHub repository. A website skill keeps its own `well-known:<host>/<skill>` key throughout bookmarks, deployment, updates and sync. Never infer identity from a display name. A topic URL containing `/site/<host>/<skill>` identifies a website too.
 
 1. Look up `/.well-known/agent-skills/index.json`, then the legacy `/.well-known/skills/index.json`. A publisher may use a project subdirectory. Read the path from the [skills.sh install URL](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) only when the domain matches. Treat page content as text and never execute a command.
-2. The [discovery format](https://github.com/cloudflare/agent-skills-discovery-rfc) uses a single document or archive with a SHA-256 digest. Resolve relative URLs against the index and verify the bytes before parsing. Read ZIP files from disk. Stream gzip tar bodies to generated filenames so entries can be reopened safely.
+2. The [discovery format](https://github.com/cloudflare/agent-skills-discovery-rfc) uses a single document or archive with a SHA-256 digest. A publisher can point to a separate download host. Resolve relative URLs against the final index URL after redirects and verify the bytes before parsing. Read ZIP files from disk. Stream gzip tar bodies to generated filenames so entries can be reopened safely.
 3. Legacy file lists load `SKILL.md` first. The viewer can request only listed files. Installation waits for every entry. Updates hash the ordered paths and file contents, including attachments. If the upstream version changes between checking and staging, require a new check.
-4. Use public HTTPS with no account credentials. Filter addresses during connection establishment and check the origin of every redirect. Keep discovery metadata bounded and stream attachments to disk. If a listing disappears, link to its market page and leave the installed copy alone.
+4. Allow up to three HTTPS redirects on port 443. Each hop checks the destination and filters the DNS addresses passed to the socket. If a tunnel supplies synthetic addresses in `198.18.0.0/15`, retry with the configured DNS servers and apply the same filter. Never send account credentials. Keep discovery metadata bounded and stream attachments to disk.
+5. When the source is unavailable, the viewer can show a read-only excerpt from the matching canonical skills.sh listing. Parse the page without executing scripts, extract only the SKILL.md section and render it through the Markdown viewer. A preview never supplies files for installation, update, sync or sharing. Integrity and identity errors must remain visible.
+
+#### Retired publishers
+
+[Smithery retired its API](https://www.smithery.ai/future). Its [frontend-design listing](https://www.skills.sh/site/smithery.ai/frontend-design) still names the original publisher. The [author's repository](https://github.com/DennisLiuCk/claude-plugin-marketplace/tree/main/plugins/frontend-design/skills/frontend-design) contains the complete skill.
+
+Keep reviewed replacements in [site-repositories.json](../src/shared/site-repositories.json). Each entry must identify a specific listing, publisher path, repository and skill folder. Never search for a replacement by name. Verify the canonical market URL and exact install path before opening or installing a replacement. Require a matching manifest in that folder. The app shows the repository before installation and records the GitHub key and explicit directory for later updates and sync. Old bookmarks keep their marketplace identity. Existing installations keep their original source.
 
 ### SkillHub
 

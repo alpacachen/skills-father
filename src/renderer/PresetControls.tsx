@@ -41,13 +41,14 @@ function Popup({ trigger, title, open, onOpenChange, size = 'md', footer, childr
   );
 }
 
-export function ChooseTag({ trigger, title, action, tags, initial = '', move, onSave, onSaved }: {
+export function ChooseTag({ trigger, title, action, tags, initial = '', move, sourceNote, onSave, onSaved }: {
   trigger?: ReactNode;
   title: string;
   action: string;
   tags: SkillTag[];
   initial?: string;
   move?: string;
+  sourceNote?: string;
   onSave?(id: string): Promise<Library>;
   onSaved: UpdateLibrary;
 }) {
@@ -95,6 +96,7 @@ export function ChooseTag({ trigger, title, action, tags, initial = '', move, on
         </>
       )}
     >
+      {sourceNote && <p className="meta u-mb-12">{sourceNote}</p>}
       <PresetPicker tags={tags} checked={checked} setChecked={setChecked} busy={busy} />
       {move && checked !== initial && (
         <div className="u-mt-10">

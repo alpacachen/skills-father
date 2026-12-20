@@ -12,6 +12,7 @@ const { allowsFlatSkills, configuredAgents, deploymentRoot, diskRoots, sharedSki
 const { namedPath, legacyPath, migrateLayout } = require('./library-layout.cjs');
 const { readJson, writeJson } = require('./json-store.cjs');
 const { createUpstreamLookup, readSkillFiles, skillsShListing, updateSource } = require('./skill-updates.cjs');
+const { reviewedRepository } = require('./site-listing.cjs');
 
 const presetTags = [
   ['development', 'Development'], ['review', 'Code review'], ['design', 'Design'],
@@ -568,6 +569,16 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
     }),
     supportsAgent: (id) => Boolean(deploymentRoot(id, context)),
     install: (source, tag) => serialize(async () => {
+      const upstream = reviewedRepository(source);
+      if (upstream) {
+        // Future updates and restores use the exact GitHub directory independently of the retired site.
+        return storeSkill({ key: sourceKey(upstream.target) }, tag, async (directory) => {
+          await upstream.verify();
+          const metadata = await fetchSkill(upstream.target, directory);
+          if (metadata.name !== source.skill) throw new Error('The website returned a different skill. Check the source and try again.');
+          return { ...metadata, origin: { ...metadata.origin, explicit: true } };
+        });
+      }
       const key = sourceKey(source);
       // Direct repository imports, subscriptions and source links use separate paths.
       const upstreamUrl = source.provider === 'skillhub' ? normalizeUpstreamUrl(source.upstreamUrl) : skillsShListing(key)?.url;

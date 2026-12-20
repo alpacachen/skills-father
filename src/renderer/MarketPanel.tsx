@@ -4,7 +4,7 @@ import { SkillPage, SkillSearch, matchesSkill } from './SkillPage';
 import { useLanguage } from './i18n';
 import { providers } from './Settings';
 import { ChooseTag } from './PresetControls';
-import { isRepository, marketKey, marketLookup, mergeResults, restoreSavedSkill } from './marketIdentity.mjs';
+import { isRepository, marketKey, marketLookup, mergeResults, restoreSavedSkill, siteRepository } from './marketIdentity.mjs';
 import { MarketImports } from './MarketImports';
 import type { ImportSource } from './ImportDialog';
 import { SkillCard, SkillSkeleton } from './SkillCard';
@@ -214,7 +214,9 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
             {current.skills.map((skill) => {
               const description = (language === 'zh-CN' ? skill.descriptionZh : skill.description) || skill.description || skill.descriptionZh;
               const install = skill.install;
-              const installedId = installed(skill)?.id;
+              const existing = installed(skill);
+              const installedId = existing?.id;
+              const repo = siteRepository(skill);
               const bookmark = bookmarks(skill);
               const unavailable = skill.unavailable === 'publisher'
                 ? t('SkillHub could not verify this publisher and version.')
@@ -231,7 +233,9 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
                   key={marketKey(skill)}
                   name={skill.name}
                   description={description}
-                  presentation={skill}
+                  presentation={repo ? existing ?? {
+                    publisher: repo, githubAuthor: repo.split('/')[0], sourceUrl: `https://github.com/${repo}`,
+                  } : skill}
                   unavailableMessage={!install ? unavailable : undefined}
                   listingUrl={install?.provider === 'well-known' && !installedId
                     ? `https://www.skills.sh/site/${install.host}/${install.skill}` : undefined}
@@ -252,6 +256,7 @@ export function MarketPanel({ active, source, library, onSaved }: { active: bool
                         </Button>
                       )}
                       title={t('Add to library · {name}', { name: skill.name })}
+                      sourceNote={repo && t('Install and track updates from GitHub · {repo}', { repo })}
                       action={t('Add to library')}
                       tags={library.tags}
                       onSave={(tag) => window.skillsFather.install(install, tag)}

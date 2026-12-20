@@ -176,6 +176,22 @@
   overflow-wrap: anywhere;
 }
 
+.listing-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text-muted);
+  font-size: var(--type-small);
+}
+
+.listing-preview > span {
+  flex: 1 1 220px;
+}
+
 .skill-document {
   margin: 0;
   color: var(--text);

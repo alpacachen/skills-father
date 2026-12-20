@@ -1,6 +1,6 @@
 {
   "name": "skills-father",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "license": "MIT",
   "author": "alpacachen",
@@ -21,12 +21,14 @@
     "cli": "node skills/skills-father/scripts/skills-father.cjs"
   },
   "dependencies": {
+    "@mixmark-io/domino": "2.3.0",
     "diff": "9.0.0",
     "electron-updater": "6.8.12",
     "ipaddr.js": "2.5.0",
     "isomorphic-git": "1.45.7",
     "semver": "^7.8.6",
     "tar": "8.1.7",
+    "turndown": "7.2.5",
     "yaml": "2.9.1"
   },
   "devDependencies": {

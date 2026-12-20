@@ -20,11 +20,13 @@ const sha = (data) => 'sha256:' + createHash('sha256').update(data).digest('hex'
 const index = (entry) => Buffer.from(JSON.stringify({ skills: [{ name: 'notes', ...entry }] }));
 const fallback = (status) => Object.assign(new Error('File unavailable'), { status });
 
-function serve(t, respond) {
+function serve(t, respond, finalIndex) {
   t.mock.method(site, 'read', async (origin, pathname, receive) => {
     const data = await respond(origin, pathname);
-    return typeof receive === 'function' ? receive([data]) : data;
+    const target = finalIndex && pathname.endsWith('/index.json') ? new URL(finalIndex) : new URL(pathname, origin);
+    return typeof receive === 'function' ? receive([data], target) : data;
   });
+  t.mock.method(site, 'readListing', async (host, name) => respond('https://www.skills.sh', `/site/${host}/${name}`));
 }
 
 async function fixture(t) {
@@ -198,7 +200,7 @@ test('unsafe file lists, changing identities and mismatched downloads cannot ent
   await assert.rejects(library.install(source, 'review'), /different skill/);
   entry = { type: 'skill-md', url: '/file', digest: sha(document) };
   await assert.rejects(library.install(source, 'review'), /checksum/);
-  entry = { type: 'archive', url: 'https://other.example.org/file', digest: sha(payload) };
+  entry = { type: 'archive', url: 'https://127.0.0.1/file', digest: sha(payload) };
   await assert.rejects(library.install(source, 'review'), /unsafe address/);
   payload = tarball('SymbolicLink');
   entry = { type: 'archive', url: '/file', digest: sha(payload) };
@@ -274,4 +276,214 @@ test('a website skill keeps its source, attachments and update identity across d
   assert.equal((await second.library.checkUpdates())[0].status, 'current');
   files.set('guides/notes.md', Buffer.from('Another version'));
   assert.equal((await second.library.checkUpdates())[0].status, 'available');
+});
+
+test('Given an index redirect When loading a legacy skill Then resolve every file at the final folder and retain the publisher', async (t) => {
+  const { library, directory } = await fixture(t);
+  serve(t, (origin, path) => {
+    if (path.endsWith('index.json')) return index({ files: ['SKILL.md', 'guides/notes.md'] });
+    assert.equal(origin, 'https://cdn.example.org');
+    assert.match(path, /^\/releases\/v2\/notes\//);
+    return path.endsWith('SKILL.md') ? document : Buffer.from('Attachment');
+  }, 'https://cdn.example.org/releases/v2/index.json?release=1');
+  const viewer = await readMarketSkill(source);
+  t.after(() => viewer.close());
+  assert.equal((await viewer.read('guides/notes.md')).text, 'Attachment');
+  const { skills: [skill] } = await library.install(source, 'design');
+  assert.equal(skill.key, 'well-known:tools.example.org/notes');
+  assert.equal(skill.sourceUrl, 'https://tools.example.org');
+  assert.equal(await fs.readFile(path.join(directory, 'guides/notes.md'), 'utf8'), 'Attachment');
+  assert.equal((await library.checkUpdates())[0].status, 'current');
+});
+
+test('Given an absolute CDN URL or a relative URL in a redirected index When installing Then verify the original digest', async (t) => {
+  const { library } = await fixture(t);
+  let url = 'https://storage.example.org/download/notes.md?release=1';
+  let data = document;
+  serve(t, (origin, path) => {
+    if (path.endsWith('index.json')) return index({ type: 'skill-md', url, digest: sha(document) });
+    const address = new URL(url, 'https://www.tools.example.org/published/index.json');
+    assert.equal(origin, address.origin);
+    assert.equal(path, address.href);
+    return data;
+  }, 'https://www.tools.example.org/published/index.json');
+  const viewer = await readMarketSkill(source);
+  assert.equal((await viewer.read('SKILL.md')).text, document.toString());
+  await viewer.close();
+  data = Buffer.from('different');
+  await assert.rejects(library.install(source, 'review'), /checksum/);
+  url = './notes.md';
+  data = document;
+  await library.install(source, 'review');
+  assert.equal((await library.checkUpdates())[0].status, 'current');
+});
+
+test('Given a scoped publisher path When the root lacks an index Then follow the exact market install path', async (t) => {
+  const { library } = await fixture(t);
+  serve(t, (origin, path) => {
+    if (origin === 'https://www.skills.sh') return Buffer.from('<code>npx skills add https://tools.example.org/skills/@vendor/notes</code>');
+    if (path === '/skills/@vendor/notes/.well-known/skills/index.json') return index({ files: ['SKILL.md'] });
+    if (path === '/skills/@vendor/notes/.well-known/skills/notes/SKILL.md') return document;
+    throw fallback(404);
+  });
+  const viewer = await readMarketSkill(source);
+  assert.equal((await viewer.read(viewer.entry)).text, document.toString());
+  await viewer.close();
+  assert.equal((await library.install(source, 'review')).skills.length, 1);
+});
+
+test('Given a missing publisher When skills.sh has a matching preview Then display only its inert content and never install that preview', async (t) => {
+  const { library } = await fixture(t);
+  let slug = 'notes';
+  let calls = 0;
+  serve(t, (origin) => {
+    if (origin !== 'https://www.skills.sh') throw fallback(404);
+    calls++;
+    return Buffer.from('<link rel="canonical" href="https://www.skills.sh/site/tools.example.org/' + slug + '">' +
+      '<code>npx skills add https://tools.example.org/</code><div><span>SKILL.md</span></div>' +
+      '<div><div class="prose prose-invert"><h2>Guide &amp; examples</h2><p>Preview only</p>' +
+      '<script>unexpected()</script><img src="https://tracker.example.org/beacon"><a href="javascript:danger()">Example</a></div></div>');
+  });
+  const viewer = await readMarketSkill(source);
+  const preview = await viewer.read(viewer.entry);
+  assert.equal(calls, 1);
+  assert.equal(preview.kind, 'market-preview');
+  assert.match(preview.text, /## Guide & examples/);
+  assert.doesNotMatch(preview.text, /unexpected|tracker|javascript|danger/);
+  await assert.rejects(viewer.read('other.md'), /find this skill file/);
+  await assert.rejects(library.install(source, 'review'), /valid skill index/);
+  assert.equal((await library.list()).skills.length, 0);
+  slug = 'unrelated';
+  await assert.rejects(readMarketSkill(source), /valid skill index/);
+});
+
+test('Given a blocked file address When opening details Then read only the matching market excerpt and keep installation blocked', async (t) => {
+  const { library } = await fixture(t);
+  const requests = [];
+  serve(t, (origin, path) => {
+    requests.push(new URL(path, origin).hostname);
+    if (origin === 'https://www.skills.sh') return Buffer.from(
+      '<link rel="canonical" href="https://www.skills.sh/site/tools.example.org/notes">' +
+      '<h2>SKILL.md</h2><section><div class="prose">Read only</div></section>');
+    return index({ type: 'skill-md', url: 'https://127.0.0.1/private', digest: sha(document) });
+  });
+  const viewer = await readMarketSkill(source);
+  assert.deepEqual(await viewer.read(viewer.entry), { kind: 'market-preview', text: 'Read only' });
+  await assert.rejects(library.install(source, 'review'), /unsafe address/);
+  assert.deepEqual(requests, [source.host, 'www.skills.sh', source.host]);
+  assert.deepEqual((await library.list()).skills, []);
+});
+
+test('Given a checksum or identity mismatch When previewing Then surface the error without requesting an excerpt', async (t) => {
+  let marketRequests = 0;
+  const other = Buffer.from('---\nname: other\n---\nWrong skill');
+  let digest = sha(document);
+  serve(t, (origin, path) => {
+    if (origin === 'https://www.skills.sh') marketRequests++;
+    if (path.endsWith('index.json')) return index({ type: 'skill-md', url: 'https://cdn.example.org/notes', digest });
+    return other;
+  });
+  await assert.rejects(readMarketSkill(source), /checksum/);
+  digest = sha(other);
+  await assert.rejects(readMarketSkill(source), /different skill/);
+  assert.equal(marketRequests, 0);
+});
+
+// Public listing identifiers only. All data, archives, and network replies are fixtures.
+function retiredListing(t) {
+  const website = { provider: 'well-known', host: 'smithery.ai', skill: 'frontend-design' };
+  const repo = 'DennisLiuCk/claude-plugin-marketplace';
+  const folder = 'plugins/frontend-design/skills/frontend-design';
+  const fixture = {
+    website, repo, folder, canonical: 'https://www.skills.sh/site/smithery.ai/frontend-design',
+    install: 'https://smithery.ai/skills/DennisLiuCk/frontend-design', name: website.skill,
+    tree: 'a'.repeat(40), available: true, calls: [], listings: 0,
+  };
+  t.mock.method(site, 'read', async () => { throw fallback(404); });
+  t.mock.method(site, 'readListing', async (host, name) => {
+    assert.equal(host, website.host);
+    assert.equal(name, website.skill);
+    fixture.listings++;
+    const command = `<button><code><span>$</span> npx skills add ${fixture.install}</code></button>`;
+    return Buffer.from(`<link rel="canonical" href="${fixture.canonical}">${fixture.example ? '' : command}
+      <h2>SKILL.md</h2><section><div class="prose">${fixture.example ? command : 'Listing only'}</div></section>`);
+  });
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    fixture.calls.push(url.href);
+    if (url.hostname === 'api.github.com') {
+      const route = decodeURIComponent(url.pathname).toLowerCase();
+      const base = '/repos/' + repo.toLowerCase() + '/git/trees/HEAD';
+      const file = { path: 'SKILL.md', type: 'blob', mode: '100644' };
+      if (route === (base + ':' + folder).toLowerCase()) return Response.json({ tree: [file], sha: fixture.tree });
+      if (route === base.toLowerCase()) return Response.json({ sha: 'b'.repeat(40), tree: [
+        { type: 'tree', path: folder, sha: fixture.tree }, { ...file, path: folder + '/SKILL.md' },
+      ] });
+    }
+    if (url.hostname === 'codeload.github.com' && url.pathname.toLowerCase() === '/' + repo.toLowerCase() + '/zip/' + fixture.tree && fixture.available) {
+      return new Response(zipFiles({
+        'SKILL.md': `---\nname: ${fixture.name}\ndescription: Original\n---\n# Full instructions`,
+        'examples/guide.md': 'Attachment',
+      }));
+    }
+    return new Response(null, { status: 404 });
+  });
+  return fixture;
+}
+
+test('Given a retired listing When opening a saved card and installing Then use its verified GitHub folder, attachments and updates', async (t) => {
+  const recovery = retiredListing(t);
+  const { website, repo, folder } = recovery;
+  const { library } = await fixture(t);
+  const { restoreSavedSkill, marketLookup } = await import('../src/renderer/marketIdentity.mts');
+  const bookmark = restoreSavedSkill({ publisher: website.host, name: website.skill, install: null });
+  const viewer = await readMarketSkill(bookmark.install);
+  t.after(() => viewer.close?.());
+  assert.match((await viewer.read(viewer.entry)).text, /Full instructions/);
+  assert.equal((await viewer.read('examples/guide.md')).text, 'Attachment');
+  const { skills: [skill] } = await library.install(website, 'design');
+  assert.equal(skill.key, 'github:' + repo.toLowerCase() + '/' + website.skill);
+  assert.equal(skill.origin.folder, folder);
+  assert.equal(skill.origin.explicit, true);
+  assert.equal(skill.origin.tree, recovery.tree);
+  assert.equal(skill.updateSource, 'GitHub');
+  assert.deepEqual(skill.tags, ['design']);
+  assert.equal(marketLookup([skill])(bookmark), skill);
+  assert.equal(marketLookup([skill])({ ...bookmark, install: { ...website, host: 'unrelated.example.org' } }), undefined);
+  assert.equal((await library.checkUpdates())[0].status, 'current');
+  recovery.tree = 'c'.repeat(40);
+  assert.equal((await library.checkUpdates())[0].status, 'available');
+  assert.equal(recovery.listings, 2);
+});
+
+test('Given an unverified or changed publisher When installing directly Then never contact a candidate repository', async (t) => {
+  const recovery = retiredListing(t);
+  const { library } = await fixture(t);
+  const { install } = recovery;
+  recovery.install = 'https://smithery.ai/skills/unrelated/frontend-design';
+  await assert.rejects(library.install(recovery.website, 'design'), /confirm the publisher/);
+  recovery.install = install;
+  recovery.example = true;
+  await assert.rejects(readMarketSkill(recovery.website), /confirm the publisher/);
+  recovery.example = false;
+  recovery.canonical += '-unrelated';
+  await assert.rejects(readMarketSkill(recovery.website), /confirm the publisher/);
+  recovery.canonical = '';
+  await assert.rejects(library.install(recovery.website, 'design'), /confirm the publisher/);
+  assert.deepEqual(recovery.calls, []);
+  assert.deepEqual((await library.list()).skills, []);
+});
+
+test('Given an unavailable replacement When opening its preview Then keep the listing readable and never install a partial copy', async (t) => {
+  const recovery = retiredListing(t);
+  const { library } = await fixture(t);
+  recovery.available = false;
+  const viewer = await readMarketSkill(recovery.website);
+  assert.deepEqual(await viewer.read(viewer.entry), { kind: 'market-preview', text: 'Listing only' });
+  await assert.rejects(library.install(recovery.website, 'design'), /download this skill/);
+  recovery.available = true;
+  recovery.name = 'different';
+  await assert.rejects(readMarketSkill(recovery.website), /different skill/);
+  await assert.rejects(library.install(recovery.website, 'design'), /different skill/);
+  assert.deepEqual((await library.list()).skills, []);
 });

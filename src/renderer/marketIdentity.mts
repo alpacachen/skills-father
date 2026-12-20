@@ -1,4 +1,7 @@
 import type { LibrarySkill, MarketSkill } from '../shared/types';
+import siteRepositories from '../shared/site-repositories.json' with { type: 'json' };
+
+const repositories = new Map(Object.entries(siteRepositories));
 
 // Loading a list must not spend the public REST quota needed for skill directories.
 export function githubAvatarUrl(author?: string) {
@@ -21,11 +24,19 @@ export function marketKey(skill: MarketSkill) {
   return [skill.sourceUrl, skill.publisher, skill.name].join(':');
 }
 
+export function siteRepository(skill: MarketSkill) {
+  return skill.install?.provider === 'well-known' ? repositories.get(marketKey(skill))?.repo : undefined;
+}
+
 // A display name alone is never evidence that two different authors published
 // the same skill. Match the complete repository and the canonical skill slug.
 export function identityKeys(skill: MarketSkill | LibrarySkill) {
   const key = 'install' in skill ? marketKey(skill) : skill.key;
   const keys = [key];
+  if ('install' in skill && skill.install?.provider === 'well-known') {
+    const repo = siteRepository(skill);
+    if (repo) keys.push(`github:${repo}/${skill.install.skill}`.toLowerCase());
+  }
   if (key.startsWith('skillhub:')) {
     const repo = skill.sourceUrl?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/?$/i)?.[1];
     if (repo) {
