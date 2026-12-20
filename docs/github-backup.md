@@ -49,7 +49,7 @@ library/
 
 Every device keeps a complete installation under the same local path. The private catalog in `.skills-father.yml` records the presets, accepted subscriptions and source of each managed installation. Sync compares every file path, file digest and executable bit with the installation receipt.
 
-The optional `marketplace: skills-sh` field preserves a known listing origin across devices for both references and complete folders. It only affects the source label in Update center. The provider key and pinned version still control downloads. Older records without this field need no migration.
+New skills.sh installations keep the listing URL in `upstreamUrl`, which v0.2.0 also preserves for references and complete folders. Update center shows skills.sh only when the URL matches the installed source. The provider key and pinned version still control downloads. Older records need no migration.
 
 | Installation | Private repository | Restore on another device |
 | --- | --- | --- |

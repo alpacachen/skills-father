@@ -7,7 +7,7 @@ const { device, github, hub, web } = require('./helpers/hybrid.cjs');
 const { zipFiles } = require('./helpers/zip.cjs');
 const { updateSource } = require('../src/main/services/skill-updates.cjs');
 
-test('Given older installations When identifying an update source Then use the bound provider and never infer a marketplace from a URL', () => {
+test('Given older installations When identifying an update source Then use the bound provider and ignore unrelated links', () => {
   for (const [key, expected] of [
     ['github:vendor/tools/one', 'GitHub'], ['skillhub:@vendor/one', 'SkillHub'],
     ['well-known:tools.example.org/one', 'tools.example.org'], ['local:one', null],
@@ -16,6 +16,16 @@ test('Given older installations When identifying an update source Then use the b
   ]) {
     assert.equal(updateSource({ key, sourceHint: { repo: 'vendor/tools' }, upstreamUrl: 'https://github.com/vendor/tools' }), expected, key);
   }
+});
+
+test('Given a marketplace link When identifying a provider Then require an exact match with the installed source', () => {
+  const key = 'github:vendor/tools/one';
+  const upstreamUrl = 'https://www.skills.sh/vendor/tools/one';
+  assert.equal(updateSource({ key, upstreamUrl }), 'skills.sh');
+  assert.equal(updateSource({ key, upstreamUrl: upstreamUrl + '-copy' }), 'GitHub');
+  assert.equal(updateSource({ key: 'github:vendor/other/one', upstreamUrl }), 'GitHub');
+  assert.equal(updateSource({ key: 'skillhub:@vendor/one', upstreamUrl }), 'SkillHub');
+  assert.equal(updateSource({ key: 'local:one', upstreamUrl }), null);
 });
 
 test('Given an unbound import with a source hint When checking for updates Then no lookup runs even for a matching name', async (t) => {
@@ -58,13 +68,18 @@ test('Given references and a customized skill When restoring on another device T
   const entries = first.catalog().installations;
   assert.equal(entries.find((s) => s.name === 'edited').storage, 'files');
   assert.equal(entries.find((s) => s.name === 'one').storage, 'reference');
-  assert(entries.every((s) => !Object.hasOwn(s, 'updateSource')));
+  // v0.2.0 keeps upstreamUrl when writing a reference but drops unknown properties.
+  assert.equal(entries.find((s) => s.name === 'one').upstreamUrl, 'https://www.skills.sh/vendor/tools/one');
+  assert.equal(entries.find((s) => s.name === 'site').upstreamUrl, 'https://www.skills.sh/site/tools.example.org/site');
+  assert(entries.every((s) => !Object.hasOwn(s, 'updateSource') && !Object.hasOwn(s, 'marketplace')));
   const second = await device(t, first);
   await second.sync();
   const restored = (await second.library.list()).skills;
   assert.deepEqual(Object.fromEntries(restored.map((s) => [s.name, s.updateSource])), {
     one: 'skills.sh', site: 'skills.sh', two: 'SkillHub', edited: 'skills.sh',
   });
+  assert.equal(restored.find((s) => s.name === 'one').sourceUrl, 'https://github.com/vendor/tools');
+  assert.equal(restored.find((s) => s.name === 'site').sourceUrl, 'https://tools.example.org');
 });
 
 test('Given mixed update states When opening the update center Then count only actionable remote versions and preserve individual preferences', async () => {

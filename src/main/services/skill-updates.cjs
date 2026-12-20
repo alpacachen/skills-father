@@ -9,16 +9,22 @@ const { ownerKey, resolveHubRow } = require('./skillhub.cjs');
 const { websitePackage } = require('./site-skills.cjs');
 const { gitSha, ignored, validRef, installSource, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
 
-// A hint, a publisher URL or a sync receipt alone cannot establish an update source.
-// Only market installs record skills.sh. Older entries fall back to the actual host.
-function updateSource({ key, marketplace, localSource }) {
-  if (localSource || typeof key !== 'string') return null;
-  if (key.startsWith('skillhub:')) return canonical.test(key.slice(9)) ? 'SkillHub' : null;
+// Store the actual listing URL in the field that v0.2.0 preserves when syncing
+// references. The installed provider key still determines how to fetch updates.
+function skillsShListing(key) {
   const site = websiteFromKey(key);
-  if (site) return marketplace === 'skills-sh' ? 'skills.sh' : site.host;
+  if (site) return { url: `https://www.skills.sh/site/${site.host}/${site.skill}`, provider: site.host };
   const github = /^github:([^/]+\/[^/]+)\/([^/]+)$/.exec(key);
   if (!github || !repository.test(github[1]) || !slug.test(github[2])) return null;
-  return marketplace === 'skills-sh' ? 'skills.sh' : 'GitHub';
+  return { url: `https://www.skills.sh/${github[1]}/${github[2]}`, provider: 'GitHub' };
+}
+
+function updateSource({ key, upstreamUrl, localSource }) {
+  if (localSource || typeof key !== 'string') return null;
+  if (key.startsWith('skillhub:')) return canonical.test(key.slice(9)) ? 'SkillHub' : null;
+  const listing = skillsShListing(key);
+  if (!listing) return null;
+  return upstreamUrl === listing.url ? 'skills.sh' : listing.provider;
 }
 
 function createUpstreamLookup(request = fetch, { background = false } = {}) {
@@ -173,4 +179,4 @@ function compareSkillFiles(before, after) {
   }));
 }
 
-module.exports = { createUpstreamLookup, updateSource, readSkillFiles, compareSkillFiles, skillFileHash, skillDigest };
+module.exports = { createUpstreamLookup, skillsShListing, updateSource, readSkillFiles, compareSkillFiles, skillFileHash, skillDigest };

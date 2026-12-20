@@ -11,7 +11,7 @@ const { createDeployments, verifyUsage, updateMembers, setPreset, getStat, physi
 const { allowsFlatSkills, configuredAgents, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
 const { namedPath, legacyPath, migrateLayout } = require('./library-layout.cjs');
 const { readJson, writeJson } = require('./json-store.cjs');
-const { createUpstreamLookup, readSkillFiles, updateSource } = require('./skill-updates.cjs');
+const { createUpstreamLookup, readSkillFiles, skillsShListing, updateSource } = require('./skill-updates.cjs');
 
 const presetTags = [
   ['development', 'Development'], ['review', 'Code review'], ['design', 'Design'],
@@ -569,11 +569,10 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
     supportsAgent: (id) => Boolean(deploymentRoot(id, context)),
     install: (source, tag) => serialize(async () => {
       const key = sourceKey(source);
-      const upstreamUrl = source.provider === 'skillhub' && normalizeUpstreamUrl(source.upstreamUrl);
-      const iconUrl = source.provider === 'skillhub' && normalizeSkillHubIcon(source.iconUrl);
       // Direct repository imports, subscriptions and source links use separate paths.
-      const market = source.provider === 'skillhub' ? {} : { marketplace: 'skills-sh' };
-      return storeSkill({ key, ...market, ...(upstreamUrl && { upstreamUrl }), ...(iconUrl && { iconUrl }) }, tag,
+      const upstreamUrl = source.provider === 'skillhub' ? normalizeUpstreamUrl(source.upstreamUrl) : skillsShListing(key)?.url;
+      const iconUrl = source.provider === 'skillhub' && normalizeSkillHubIcon(source.iconUrl);
+      return storeSkill({ key, ...(upstreamUrl && { upstreamUrl }), ...(iconUrl && { iconUrl }) }, tag,
         (directory) => fetchSkill(source, directory));
     }),
     importLocal: (agent, file, tag, selected, installedAgents = []) => serialize(async () => {
