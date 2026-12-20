@@ -25,6 +25,8 @@ export function SyncHistory({ history, open }: { history: SyncEvent[]; open(id: 
               <div className="review-line">
                 <strong>{t(events[item.kind])}</strong>
                 {item.commit && <code>{item.commit.slice(0, 7)}</code>}
+                {item.references !== undefined && item.count !== undefined &&
+                  <span>{t('By reference {references} · Full files {files}', { references: item.references, files: item.count - item.references })}</span>}
                 {!!item.conflicts && t('Conflicts ({count})', { count: item.conflicts })}
                 {!!item.flagged && t('Possible credentials ({count})', { count: item.flagged })}
               </div>
@@ -46,6 +48,17 @@ export function SyncHistory({ history, open }: { history: SyncEvent[]; open(id: 
 
 type Conflict = SyncReviewDetails['conflicts'][number];
 type Side = SyncChoice['side'];
+
+function SkillGroup({ names, title, caption }: { names: string[]; title: string; caption: string }) {
+  if (!names.length) return null;
+  return (
+    <details className="sync-references" open={names.length <= 8}>
+      <summary>{title}</summary>
+      <p className="review-caption">{caption}</p>
+      <ul>{names.map((name) => <li className="chip" key={name}>{name}</li>)}</ul>
+    </details>
+  );
+}
 
 function ConflictRow({ token, file, side, choose, initial, disabled }: {
   token: string; file: Conflict; side?: Side; choose(side: Side): void; initial: boolean; disabled: boolean;
@@ -106,21 +119,39 @@ export function SyncApproval({ review, busy, approve, close, error }: {
   const [allow, setAllow] = useState(false);
   const [limit, setLimit] = useState(50);
   const details = useReview(review.token, () => window.skillsFather.syncReview(review.token));
-  const files = details.value?.files.filter((file) => file.action === 'history' || choices.get(file.path) !== 'remote')
+  const inventory = choices.get('.skills-father.yml') === 'remote' ? details.value?.remoteInventory : details.value;
+  const { references = [], fullSkills = [] } = inventory ?? {};
+  const files = details.value?.files.filter((file) => file.action === 'history' || choices.get(file.choice ?? file.path) !== 'remote')
     .sort((a, b) => Number(b.sensitive) - Number(a.sensitive)) ?? [];
   const flagged = files.filter((file) => file.sensitive);
   const canApprove = !!details.value && !busy && choices.size === review.conflicts && (!flagged.length || allow);
 
   return (
     <Dialog open size="lg" className="sync-approval" onOpenChange={() => { if (!busy) close(); }}>
-      <DialogHeader title={t(review.conflicts ? 'Resolve sync conflicts' : 'Review upload')} />
+      <DialogHeader title={t(review.conflicts ? 'Resolve sync conflicts' : review.migration ? 'Upgrade private sync' : 'Review upload')} />
       <DialogBody className="review-body">
         {review.stale && <p className="notice" data-tone="warn">{t('Files changed. Review the new list before continuing.')}</p>}
+        {review.migration && (
+          <p className="notice" data-tone="warn">
+            {t('Update Skills Father on every device first. This upgrade removes verified third-party files from the latest private commit. Local copies and Git history stay intact.')}
+          </p>
+        )}
         <Reading {...details} />
+        {(review.first || review.migration) && <>
+          <SkillGroup names={references} title={t('By reference ({count})', { count: references.length })}
+            caption={t('New devices download and verify the same version.')} />
+          <SkillGroup names={fullSkills} title={t('Full files ({count})', { count: fullSkills.length })}
+            caption={t('Includes your own skills, edited copies and packages without a verifiable version.')} />
+        </>}
         {!!review.conflicts && (
           <section className="review-section">
             <h3 className="field-label">{t('Conflicts ({count})', { count: review.conflicts })}</h3>
             <p className="review-caption">{t('Both versions are saved outside the library when you resolve a conflict.')}</p>
+            {!!details.value?.grouped.length && (
+              <p className="notice" data-tone="warn">
+                {t('Your .skills-father.yml choice also decides which files to keep for {names}.', { names: details.value.grouped.join(', ') })}
+              </p>
+            )}
             <ul>
               {details.value?.conflicts.map((file, index) => (
                 <ConflictRow key={file.path} token={review.token} file={file} side={choices.get(file.path)} initial={!index}
@@ -159,7 +190,7 @@ export function SyncApproval({ review, busy, approve, close, error }: {
         <Button variant="ghost" disabled={busy} onClick={close}>{t('Cancel')}</Button>
         <Button variant="primary" disabled={!canApprove}
           onClick={() => approve([...choices].map(([path, side]) => ({ path, side })), allow)}>
-          {busy && <Spinner />}{t(files.length ? 'Confirm and sync' : 'Apply choices')}
+          {busy && <Spinner />}{t(review.migration ? 'Upgrade and sync' : files.length ? 'Confirm and sync' : 'Apply choices')}
         </Button>
       </DialogFooter>
     </Dialog>

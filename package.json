@@ -1,6 +1,6 @@
 {
   "name": "skills-father",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "author": "alpacachen",
@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json",
     "check": "node scripts/check-source-language.cjs && npm test && npm run build",
     "test": "node --test",
+    "test:sharing:desktop": "npm run build && node --test scripts/smoke-sharing.cjs",
     "trial:sparkle": "node scripts/sparkle/trial.cjs",
     "package:mac": "npm run build && electron-builder --mac zip --arm64 --x64 --publish never",
     "package:win": "npm run build && electron-builder --win zip --x64 --arm64 --publish never",
@@ -38,6 +39,7 @@
     "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.90.0",
+    "playwright-core": "1.62.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

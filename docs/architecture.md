@@ -25,7 +25,7 @@ flowchart LR
 | `main/workspace-ipc.ts` | Reviews, import sessions, updates, restore and conflict dialogs |
 | `services/deployment.cjs` | Shared impact planning, indirect readers, owned link checks and native discovery evidence |
 | `services/organizer.cjs` and `source-records.cjs` | Local groups, broken links, source hints and public GitHub URL parsing |
-| `services/import-sessions.cjs` and `transfers.cjs` | Scoped import entries, adoption staging and recovery journal |
+| `services/import-sessions.cjs` and `transfers.cjs` | Scoped import entries and a recovery journal for adoption, installation and subscription removals |
 | `services/update-catalog.cjs` and `versions.cjs` | Offer lookup, source attachment, batch replacement and local history |
 | `services/sync-review.cjs`, `sensitive.cjs` and `file-diff.cjs` | Upload review, sensitive content checks, conflict copies and bounded text comparisons |
 | `services/cli-server.cjs` and `commands.cjs` | Local socket, short-lived plans and calls into the desktop library |
@@ -39,7 +39,12 @@ flowchart LR
 | `services/app-updates.cjs` | Desktop update states, Windows feed validation and manual recovery |
 | `services/sparkle.cjs` and `scripts/sparkle/Bridge.m` | Packaged Mac updates via Sparkle's native user driver |
 | `services/github-backup.cjs` | Account and repository selection, synchronization policy and status |
-| `services/library-sync.cjs` | Three-way file merge, portable metadata and local commit |
+| `services/github-publication.cjs`, `public-projection.cjs` and `public-repository.cjs` | [Publication](sharing.md) consent, committed public files and non-forced GitHub writes |
+| `services/public-catalog.cjs`, `github-subscriptions.cjs` and `library-subscriptions.cjs` | Strict catalog parsing, read-only checks, subscription review and staged membership changes |
+| `services/shared-presets.cjs` | Private subscription metadata, read-only preset groups and source ownership checks |
+| `services/library-sync.cjs` | Three-way file merge, transactional restore and local commit |
+| `services/private-catalog.cjs` and `sync-projection.cjs` | [Private catalog](github-backup.md#what-goes-into-git), pinned sources and file classification across both sync formats |
+| `services/sync-restore.cjs`, `snapshot.cjs` and `sync-excludes.cjs` | Verified downloads, recovery from older commits and local Git exclusions |
 | `services/git-files.cjs` and `git-remote.cjs` | Filesystem operations, Git objects and authenticated transport |
 | `services/github-client.cjs` and `github-credentials.cjs` | GitHub transport and the local [credential file](github-backup.md#state-and-permissions) |
 | `shared/` and `preload/` | Typed request names and the renderer's allowed capabilities |
@@ -56,7 +61,7 @@ The [Sparkle bridge](../scripts/sparkle/Bridge.m) holds one native session and w
 
 Preview and installation share one archive resolver. For a GitHub skill, it looks up the explicit folder or `skills/<slug>` first. For other layouts, a complete tree can identify a unique matching directory or the preferred shared variant. The download uses the directory’s tree SHA, so the ZIP contains only that directory. Read `SKILL.md` at the ZIP root and keep the original repository path and tree SHA for update checks. Store a tree SHA separately from a commit ID.
 
-Load GitHub avatars from the image CDN. Preview, installation, repository subscriptions, update checks and the release lookup share the anonymous API budget. After GitHub reports an exhausted budget, honor its reset time or retry interval. Account sync uses separate authenticated requests.
+Load GitHub avatars from the image CDN. Preview, installation, marketplace repository watches, update checks and the release lookup share the anonymous API budget. After GitHub reports an exhausted budget, honor its reset time or retry interval. Account sync, publication and subscribed preset catalogs use separate authenticated requests. Package downloads use the original provider without account credentials.
 
 Automatic update checks reuse a verified result for five minutes while the skill ID, name, source, version and update policy stay the same. A new live website download or Git folder download already supplied a content hash. A manual check bypasses this cache. A changed skill, a failed lookup or an expired entry is eligible for another check.
 
@@ -87,9 +92,9 @@ Some community listings omit the namespace or have an outdated version. Match th
 
 The library lives under Electron's `userData/library`. `library.json` records skill identity, tags, enabled presets and owned links. The canonical directory is `skills/<name>/`. On first access, `library-layout.cjs` moves older UUID-wrapped folders and rewires owned links with a resumable journal. A link in an agent's independent directory points to that directory. Windows uses junctions.
 
-The storage schema uses `tags` for the preset definitions and `presets` for enabled memberships per agent. Each skill belongs to one preset. Installing, deleting or moving a skill recomputes affected membership and updates existing deployments. A preset can exist without being enabled on any agent. Shared discovery directories and collisions are checked before deployment.
+The storage schema uses `tags` for personal preset definitions, `subscriptions` for read-only groups and `presets` for enabled memberships per agent. Each skill has one primary preset and may appear in multiple subscribed groups. Each agent uses the union of its enabled presets. A preset can exist without being enabled on any agent. Shared discovery directories and collisions are checked before deployment.
 
-Adoption copies a valid skill into the library, stages the original beside its old location, applies preset links and commits the index. Recovery rolls back links and restores the original when the index wasn't committed. A committed adoption discards the staged original through the OS trash, or unlinks the staged external link. Updates preserve the managed directory path and keep a local previous version. Removal has a separate recovery journal.
+Adoption copies a valid skill into the library, stages the original beside its old location, applies preset links and commits the index. Recovery rolls back links and restores the original when the index wasn't committed. A committed adoption discards the staged original through the OS trash, or unlinks the staged external link. Updates preserve the managed directory path and keep a local previous version. Manual removal has a separate recovery journal. A [subscription change](sharing.md#subscribers) batches installs, removals and link changes in one transfer journal.
 
 ## Review and testing
 

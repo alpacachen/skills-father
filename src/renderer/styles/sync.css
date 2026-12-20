@@ -146,3 +146,12 @@
 .backup-note[data-tone="success"] {
   color: var(--success);
 }
+
+.sync-references summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.sync-references p { margin: 6px 0 10px; }
+.sync-references ul { display: flex; flex-wrap: wrap; gap: 6px; }
+.sync-references .chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }

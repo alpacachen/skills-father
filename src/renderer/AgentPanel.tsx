@@ -1,11 +1,13 @@
 import { ChevronDown, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { SkillPage, SkillSearch, matchesSkill } from './SkillPage';
+import { deployableTags } from './sharing.mjs';
 import { AgentMark } from './AgentMark';
 import { useLanguage } from './i18n';
 import { PresetPanel } from './PresetControls';
 import { ImportDialog } from './ImportDialog';
 import { SkillCard, SkillSkeleton } from './SkillCard';
+import type { NoteFor } from './SkillNote';
 import { Button, CopyButton, Status, EmptyState } from './ui';
 import type { Agent, AppliedSkill, Catalog, Library, LibrarySkill, Skill } from '../shared/types';
 
@@ -16,7 +18,8 @@ const fileNotes = {
   'agent-empty': 'Agent list empty. Local folders scanned.',
 } as const;
 
-export function AgentPanel({ agent, revision, library, onSaved, start }: {
+export function AgentPanel({ agent, revision, library, noteFor, onSaved, start }: {
+  noteFor: NoteFor;
   agent: Agent; revision: number; library: Library | null; onSaved(state: Library): void; start: ReactNode;
 }) {
   const { t, language, tagName } = useLanguage();
@@ -59,7 +62,7 @@ export function AgentPanel({ agent, revision, library, onSaved, start }: {
   const note = catalog?.errors ? t('Couldn’t load {count} skills', { count: catalog.errors })
     : catalog?.source === 'files' ? t(catalog.problem ? fileNotes[catalog.problem] : 'Folder scan') : '';
   const appliedTags = library
-    ? library.tags.filter(({ id }) => library.presets[agent.id]?.[id])
+    ? deployableTags(library).filter(({ id }) => library.presets[agent.id]?.[id])
     : [...new Map(catalog?.presetSkills.flatMap(({ presets }) => presets.map((tag) => [tag.id, tag] as const))).values()];
   const filtering = !!query.trim();
   const inherited = new Map(catalog?.skills.flatMap(({ inherited }) =>
@@ -91,8 +94,10 @@ export function AgentPanel({ agent, revision, library, onSaved, start }: {
   ].map((group) => {
     const skills = group.skills.filter((skill: AgentSkill) => {
       if (!filtering) return true;
-      const entry = 'id' in skill ? libraryById.get(skill.id) : undefined;
-      return matchesSkill(skill, query) || (entry && matchesSkill(entry, query));
+      const id = 'id' in skill ? skill.id : skill.inherited?.skill;
+      const entry = id ? libraryById.get(id) : undefined;
+      const text = noteFor(id)?.text;
+      return matchesSkill(skill, query, text) || (entry && matchesSkill(entry, query, text));
     });
     return { ...group, skills, collapsed: !filtering && collapsed.has(group.id) };
   }).filter((group) => !filtering || group.skills.length);
@@ -167,7 +172,7 @@ export function AgentPanel({ agent, revision, library, onSaved, start }: {
                 <ul className="skill-grid">
                   {group.skills.slice().sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((skill: AgentSkill, index) => {
                     if ('tags' in skill) return (
-                      <SkillCard key={skill.id} name={skill.name} description={skill.description} presentation={skill}
+                      <SkillCard key={skill.id} name={skill.name} description={skill.description} presentation={skill} note={noteFor(skill.id)}
                         loadContent={() => window.skillsFather.readLibrarySkill(skill.id)}
                         reveal={() => window.skillsFather.revealLibrarySkill(skill.id)} />
                     );
@@ -179,6 +184,7 @@ export function AgentPanel({ agent, revision, library, onSaved, start }: {
                       <SkillCard
                         key={preset?.id ?? `${skill.name}:${skill.path}:${index}`}
                         name={skill.name}
+                        note={noteFor(preset?.id ?? libraryId)}
                         description={skill.description}
                         presentation={(libraryId && libraryById.get(libraryId)) || skill}
                         loadContent={load}

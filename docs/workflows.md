@@ -1,6 +1,6 @@
 # Workflows and desktop CLI
 
-Skills Father owns one directory for each managed skill. Each skill has exactly one preset. Enabling a preset attaches all its members to the agent, including skills added later. A preset can remain enabled when its last member moves out.
+Skills Father owns one directory for each managed skill. Each skill has one primary preset. Read-only [subscribed presets](sharing.md#subscribers) can reference the same installed copy. Enabling a preset attaches all its members to the agent, including skills added later. A preset can remain enabled when its last member moves out.
 
 ## What changed on my machine?
 

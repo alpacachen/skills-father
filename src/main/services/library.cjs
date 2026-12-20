@@ -2,6 +2,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createVersions } = require('./versions.cjs');
 const { createTransfers } = require('./transfers.cjs');
+const { createLibrarySubscriptions } = require('./library-subscriptions.cjs');
+const { requireIndependent, subscriptionGroups } = require('./shared-presets.cjs');
 const { randomUUID } = require('node:crypto');
 const { copyLocalSkill, downloadSkill, localSkillLocation, normalizeSkillHubIcon, normalizeUpstreamUrl, readLocalSkill, skillPresentation, sourceKey } = require('./skill-package.cjs');
 const { localSkillRoot, localSkillTrashTarget, machineContext, scanSkills } = require('./inventory.cjs');
@@ -100,7 +102,8 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
       const destination = deploymentRoot(agent, context);
       return [agent, Object.keys(entries).filter((id) => destination && !path.relative(destination, path.dirname(entries[id])))];
     }));
-    return { tags: state.tags, skills, presets: state.presets, configuredAgents: configuredAgents(state.presets), deployed };
+    return { tags: state.tags, skills, presets: state.presets, configuredAgents: configuredAgents(state.presets), deployed,
+      ...(state.subscriptions && { subscriptions: state.subscriptions }), ...(state.sharing && { sharing: state.sharing }) };
   }
 
   function requireTag(state, id) {
@@ -232,8 +235,9 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
     const links = state.links[agentId] || {};
     const presets = state.presets[agentId] || {};
     const destination = deploymentRoot(agentId, context);
+    const allTags = [...state.tags, ...subscriptionGroups(state).map(({ id, name }) => ({ id, name }))];
     const verified = await Promise.all(state.skills.map(async (skill) => {
-      const tags = state.tags.filter(({ id }) => presets[id]?.includes(skill.id));
+      const tags = allTags.filter(({ id }) => presets[id]?.includes(skill.id));
       if (!tags.length) return null;
       const link = links[skill.id];
       const target = skillPath(skill);
@@ -419,7 +423,7 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
       if (!detected.includes(agent) && !Object.keys(before.presets[agent] || {}).length) {
         throw new Error('Scan for local agents first.');
       }
-      if (!before.tags.some((entry) => entry.id === tag)) throw new Error('This preset could not be found.');
+      if (![...before.tags, ...subscriptionGroups(before)].some((entry) => entry.id === tag)) throw new Error('This preset could not be found.');
       setPreset(next, agent, tag, enabled);
       affected.add(agent);
       for (const id of (next.presets[agent]?.[tag] || before.presets[agent]?.[tag] || [])) focus.add(id);
@@ -481,6 +485,7 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
   // Native confirmation does not hold the mutation queue. Recheck the
   // selected skill, its files and its readers immediately before removal.
   async function removalImpact(state, id, detected) {
+    requireIndependent(state, id);
     const skill = requireSkill(state, id);
     const rows = await deployments.usage(state, detected, id);
     const affected = new Set([...skill.tags, ...rows.flatMap((row) => row.presets)]);
@@ -503,11 +508,18 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
   return {
     ...transfers.api,
     ...versions.api,
+    ...createLibrarySubscriptions({ read, serialize, deployments, transfers, versions, skillPath, fetchSkill, makeLookup, publicState }),
+    configureSharing: (sharing, stamp) => serialize(async () => {
+      const state = await read();
+      if (fingerprint(state) !== stamp) throw new Error('The publication changed. Review it again.');
+      state.sharing = sharing;
+      await save(state);
+    }),
     directory: canonicalRoot,
     syncDirectory: (run) => serialize(async () => {
       const state = await read();
       return run(state, !!(await getStat(index)), (next, oid, agents) => applySyncedState(state, next, oid, agents),
-        versions.withSyncHistory);
+        versions.withSyncHistory, fetchSkill);
     }),
     list: () => serialize(async () => publicState(await read())),
     appliedSkills: (agentId) => serialize(() => appliedSkills(agentId)),
@@ -516,6 +528,7 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
     previewRemoval: (id, detected) => serialize(async () => removalImpact(await read(), id, detected)),
     removeSkill: (id, detected = [], stamp) => serialize(async () => {
       const before = await read();
+      requireIndependent(before, id);
       if (stamp !== undefined && stamp !== (await removalImpact(before, id, detected)).stamp) {
         throw new Error('The deployment changed. Review the impact again.');
       }
@@ -614,6 +627,7 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
       }
       const next = structuredClone(before);
       next.tags = next.tags.filter((tag) => tag.id !== id);
+      if (next.sharing) next.sharing.tags = next.sharing.tags.filter((tag) => tag !== id);
       for (const preset of Object.values(next.presets)) delete preset[id];
       await sync(before, next, new Set(Object.keys(before.links)));
       return publicState(next);

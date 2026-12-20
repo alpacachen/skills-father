@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises');
+const { requireIndependent } = require('./shared-presets.cjs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { readJson, writeJson } = require('./json-store.cjs');
@@ -58,7 +59,12 @@ function createVersions(options) {
 
   async function forget(id) {
     updates.drop(id);
-    for (const [token, entry] of previews) if (entry.id === id) await discard(token);
+    for (const [token, entry] of previews) {
+      if (entry.id !== id) continue;
+      // The library change already committed. Discard invalidates the token
+      // before removing its files. Startup clears any busy cache directories.
+      await discard(token).catch(() => {});
+    }
   }
 
   async function stage(skill, kind, load) {
@@ -242,7 +248,9 @@ function createVersions(options) {
   }
 
   async function previewSource(id, token, entryId) {
-    const skill = requireSkill(await read(), id);
+    const state = await read();
+    requireIndependent(state, id);
+    const skill = requireSkill(state, id);
     const entry = sessions.select(token, entryId);
     if (!entry.source || entry.name !== skill.name) throw new Error('Select the upstream folder with the same skill name.');
     if (skill.localSource) throw new Error('Finish adopting this skill before linking a source.');
@@ -255,6 +263,7 @@ function createVersions(options) {
 
   async function attachSource(id, token) {
     const state = await read();
+    requireIndependent(state, id);
     const { skill, plan } = await verify(state, id, token, ['source']);
     if (state.skills.some((entry) => entry.id !== id && entry.key === plan.key)) throw new Error('This source is already installed.');
     // A different upstream is a pending update, not the installed revision.

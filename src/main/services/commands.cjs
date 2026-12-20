@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { fingerprint } = require('./deployment.cjs');
+const { subscriptionGroups } = require('./shared-presets.cjs');
 
 const invalid = 'Invalid command. Run skills-father help.';
 const changed = 'This command preview expired. Preview the change again.';
@@ -43,13 +44,14 @@ function createCommands({ library, listAgents, changed: notify, now = Date.now }
     if (command === 'check' && !first) return library.checkUpdates();
 
     const state = await library.list();
+    const deployable = [...state.tags, ...subscriptionGroups(state)];
     const preset = (key) => resolveOne(state.tags, key).id;
     const skillId = (key) => resolveOne(state.skills, key).id;
-    const describe = (key) => state.tags.find((entry) => entry.id === key)?.name;
+    const describe = (key) => deployable.find((entry) => entry.id === key)?.name;
     if (command === 'list' && !first) return state.skills.map(({ id, name, tags, key, description, locked }) =>
       ({ id, name, description, preset: describe(tags[0]), source: key, locked: !!locked }));
-    if (command === 'presets' && !first) return state.tags.map(({ id, name }) => ({
-      id, name, skills: state.skills.filter((skill) => skill.tags[0] === id).map((skill) => skill.name),
+    if (command === 'presets' && !first) return deployable.map(({ id, name, members }) => ({
+      id, name, skills: state.skills.filter((skill) => members ? members.includes(skill.id) : skill.tags[0] === id).map((skill) => skill.name),
       enabled: Object.keys(state.presets).filter((agent) => state.presets[agent][id]),
     }));
     if (command === 'usage' && first && !rest.length) return library.usage(await listAgents(), skillId(first));
@@ -73,7 +75,7 @@ function createCommands({ library, listAgents, changed: notify, now = Date.now }
       change = { kind: 'move', tag: preset(first), ids: rest.map(skillId) };
     } else if (['enable', 'disable'].includes(command) && first && rest.length === 1) {
       if (!detected.includes(first)) throw new Error('Scan for local agents first.');
-      change = { kind: 'preset', agent: first, tag: preset(rest[0]), enabled: command === 'enable' };
+      change = { kind: 'preset', agent: first, tag: resolveOne(deployable, rest[0]).id, enabled: command === 'enable' };
     } else throw new Error(invalid);
     const impact = await library.previewChange(change, detected);
     return offer(impact, async () => {

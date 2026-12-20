@@ -5,6 +5,11 @@ export type Requests = Omit<DesktopApi, 'onAgentChanged' | 'onLibraryRestored' |
 };
 
 export const channels = {
+  previewPublication: 'sharing:preview-publication',
+  publish: 'sharing:publish',
+  previewSubscription: 'sharing:preview-subscription',
+  confirmSubscription: 'sharing:confirm-subscription',
+  checkSubscriptions: 'sharing:check-subscriptions',
   usage: 'library:usage',
   previewChange: 'library:preview-change',
   commitChange: 'library:commit-change',

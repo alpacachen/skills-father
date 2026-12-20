@@ -6,7 +6,7 @@ The official builds use the Skills Father OAuth App. For an independent distribu
 
 Set the public Client ID as the repository Actions variable `SKILLS_FATHER_GITHUB_CLIENT_ID`. The release workflow injects it into the main process at build time. For local development, put `SKILLS_FATHER_GITHUB_CLIENT_ID=<client-id>` in the ignored `.env.local` file and restart `npm run dev`. A shell environment variable takes precedence. End users connect from **GitHub sync** in the sidebar.
 
-Device Flow authenticates through GitHub's website. The client requests the `repo` scope to create a private repository and read or write its contents. GitHub grants this scope more broadly than the application uses it. Skills Father addresses the authenticated user's `skills-father-backup` repository. The application has no hosted authentication server, OAuth Client Secret, or embedded GitHub token. [GitHub Device Flow and token refresh](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [Create a repository for the authenticated user](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user)
+Device Flow authenticates through GitHub's website. The client requests the `repo` scope to create and sync the authenticated user's private `skills-father-backup` repository. GitHub grants this scope more broadly than the application uses it. Optional [sharing and subscriptions](sharing.md) use the same connection to publish selected presets to the owner's separate `skills-father-public` repository, verify source visibility and read public catalogs. The application has no hosted authentication server, OAuth Client Secret, or embedded GitHub token. [GitHub Device Flow and token refresh](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [Create a repository for the authenticated user](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user)
 
 ## Connectivity and retries
 
@@ -36,22 +36,48 @@ library/
   conflict-copies/             retained local and remote versions
   skills/                      Git worktree
     .git/                      local Git data
-    .skills-father.yml         portable tags, skill metadata and presets
-    example-tool/
+    .skills-father.yml         portable tags, skills, presets, sharing selection and subscriptions
+    example-tool/              local installation, stored by reference in Git
       SKILL.md
       scripts/run.sh
+    custom-tool/               full files in Git
+      SKILL.md
     notes.txt                  any other user file
 ```
 
-Sync includes hidden files, binary assets and files matched by `.gitignore`. Keep credentials outside this directory. The app enumerates files independently of its catalog. An arbitrary file is never installed into an agent just because it is present in Git. Agent deployments still require a tagged library entry and an enabled preset. Git does not preserve empty directories. Unsafe paths, external links, nested Git metadata and unsupported entries stop synchronization.
+### What goes into Git
+
+Every device keeps a complete installation under the same local path. The private catalog in `.skills-father.yml` records the presets, accepted subscriptions and source of each managed installation. Sync compares every file path, file digest and executable bit with the installation receipt.
+
+| Installation | Private repository | Restore on another device |
+| --- | --- | --- |
+| Unmodified GitHub, SkillHub or website package with a verified version | Source, version, integrity digest and installation settings | Fetch that version and verify the complete folder |
+| Self-authored, customized or missing a verifiable version | Complete folder and metadata | Read the files directly from the private commit |
+| Ordinary file under the library root | File as stored on disk | Restore without registering a skill |
+| Skill only in an agent directory | Nothing | Stays on that device |
+
+A provider update normally changes only the catalog. Adding, editing or removing an attachment switches the installation to full files. Restoring the original package switches it back to a reference. Finder and Explorer metadata can be ignored only when excluding those files reproduces the original digest. The scanner still sees the local folder even when a rule in `.git/info/exclude` keeps it out of ordinary Git operations.
+
+Format 2 uses an `installations` array with `storage: reference` or `storage: files`. Each reference retains the source key and an exact GitHub commit or tree, SkillHub version or website checksum. It includes executable paths where needed for Windows interoperability. The app reconstructs the description from the downloaded manifest. A reference and a tracked directory with the same name are invalid. Local source paths, credentials and agent link ownership stay outside the catalog.
+
+Full-file sync includes hidden files, binary assets and files matched by `.gitignore`. Keep credentials outside this directory. Agent deployments still require a tagged library entry and an enabled preset. Git does not preserve empty directories. Unsafe paths, external links, nested Git metadata and unsupported entries stop synchronization.
 
 ## First sync and migration
 
-The repository keeps its original name, `skills-father-backup`. An existing archive connection needs one manual sync to transition. A new connection fetches the remote and prepares a merge. Before the first outbound changes, the app pauses for approval of the file list. A download with no local changes to publish can finish without an upload prompt. For the old archive format, the app checks the saved blob ID or reads the snapshot on a new device. The migration commit replaces the archive with ordinary files, preserving the existing branch history and other repository files. Avoid running an older client against the migrated repository.
+For a new connection, the app fetches the private repository and prepares a merge. Before the first outbound changes, review the proposed references and files. A download with no local changes to publish can finish without an upload prompt.
+
+For an existing `skills-father-backup` repository, update Skills Father on **all devices** before upgrading. Earlier clients expect the old `skills` array and cannot read format 2.
+
+1. Choose **GitHub sync → Sync now → Review changes**. A scheduled sync can prepare this review but cannot approve the migration.
+2. Check which installations will be stored by reference. Close the dialog to leave the repository unchanged. A change to either side requires a fresh preview.
+3. Choose **Upgrade and sync** on one device. A normal commit replaces verified third-party directories at the branch tip with catalog entries. Local folders, agent links, unrelated files and prior commits remain in place. Old blobs remain in Git history, so the repository size may not drop immediately.
+4. Sync the other devices. Each reuses verified local folders and keeps independent edits subject to the usual conflict rules.
+
+For the earlier compressed archive, one manual sync verifies the saved blob ID or reads the snapshot on a new device. The same review and integrity checks apply before replacing the archive. No separate repository or history rewrite is required.
 
 ## Review before upload
 
-The review lists outgoing additions, edits and deletions. It includes generated metadata, dotfiles and ignored files. Filename and content heuristics flag potential credentials. These checks can miss secrets. Move credentials outside the worktree and rescan. A later change that triggers the same checks also pauses automatic sync. Closing the dialog leaves the review pending.
+First upload and upgrade reviews list skills by storage type. The file list covers outgoing additions, edits and deletions, including generated metadata, dotfiles and ignored files. Filename and content heuristics flag potential credentials. These checks can miss secrets. Move credentials outside the worktree and rescan. A later change that triggers the same checks also pauses automatic sync. Closing the dialog leaves the review pending.
 
 Git pushes local commits as well as the final file tree. The review also inspects unpublished commits for suspicious file versions, including files that have since been removed. A flagged **Local commit** requires explicit approval even if another version wins the merge. Deleting the current copy alone cannot remove a secret from history.
 
@@ -64,10 +90,11 @@ After the first successful sync the application checks for changes every five ho
 After a transport timeout, connection failure, HTTP 408 or 5xx response on an established library, retry a fresh sync after 1, 5 and 15 minutes, then wait five hours. The retry deadline is in memory. Waking early preserves the deadline. A successful manual sync cancels backoff. Never retry an initial upload, authorization, review approval or local validation error on this schedule.
 
 1. Fetch outside the library mutation queue. Check the configured origin, the branch and the Git index.
-2. Under the library lock, compare the worktree and upstream files against their common ancestor by Git object ID and file mode. File additions, changes and deletions on distinct paths merge automatically.
-3. Apply incoming files, reconcile preset links, and record a local commit or fast-forward. A conflicting unmanaged file on a newly detected agent leaves that deployment pending.
-4. Notify the UI of committed local changes, including a deployment that succeeded on retry with no Git changes. A failed upload does not undo this local restore.
-5. Push only when required. A changed remote tip aborts the push. A failed upload leaves the local commit available for retry.
+2. Under the library lock, project the common ancestor, worktree and upstream into comparable file trees. Compare Git object IDs and modes. Merge independent paths and collect conflicts for review.
+3. Reuse exact local or legacy folders. Stage missing versions outside the worktree in batches of three while the library lock is free. A failed download or checksum mismatch triggers a search of existing Git history, including old snapshots. Only an exact match can be restored. If unavailable, sync stops without changing the installed versions or links. A newer upstream release is never substituted.
+4. Recheck the library state, Git index and local files. Apply the expanded files and reconcile preset links. Only the compact tree goes into the Git index. A conflicting unmanaged file on a newly detected agent leaves that deployment pending.
+5. Notify the UI of committed local changes, including a deployment that succeeded on retry with no Git changes. A failed upload does not undo this local restore.
+6. Push only when required. A changed remote tip aborts the push. A failed upload leaves the local commit available for retry.
 
 ### Devices with different agents
 
@@ -77,8 +104,10 @@ Only detected agents receive new links. For previously deployed agents, the loca
 
 ## Conflicts and recovery
 
-A conflicting edit to the same file, including the metadata file, pauses before the worktree changes. Compare each conflict, export a copy outside the worktree if needed, then select **Keep local** or **Use remote** for every file. A deleted side means accepting deletion. Sensitive content is hidden from line comparisons. When resolving conflicts the app saves both available versions under `library/conflict-copies/<id>/`. The history entry links to that directory. Keep it private even after disconnecting.
+A conflicting edit to the same file, including the metadata file, pauses before the worktree changes. When one device changes a reference or removes a skill while another edits the folder, the review groups the affected files with the catalog. The catalog decision selects one complete installation. Compare each conflict, export a copy outside the worktree if needed, then select **Keep local** or **Use remote** for every file. A deleted side means accepting deletion. Sensitive content is hidden from line comparisons. When resolving conflicts the app saves both available versions under `library/conflict-copies/<id>/`. The history entry links to that directory. Keep it private even after disconnecting.
+
+When two devices independently customize a reference, the common commit contains no base files. Review each difference, including missing attachments. Customizations based on different releases must be resolved as complete folders. A remote switch from a reference to full files without a manifest stops sync and preserves the installed copy.
 
 **Recent syncs** shows up to 30 local events for the current repository, including reviews, commits and sanitized failure messages. Local snapshots of supported changes to existing skills are also available through [version history](workflows.md). The client stops on staged changes or unrelated Git histories. It never force-pushes.
 
-Run `node --test test/library-sync.test.cjs test/sync-review.test.cjs test/integrations.test.cjs test/versions.test.cjs` for local Git, review, migration and recovery coverage.
+Run `node --test test/hybrid-*.test.cjs test/library-sync.test.cjs test/sync-review.test.cjs test/integrations.test.cjs test/versions.test.cjs` for local Git, review, migration and recovery coverage.

@@ -3,6 +3,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { agents, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
 const { readCatalog } = require('./catalog.cjs');
+const { subscriptionGroups } = require('./shared-presets.cjs');
 
 const names = new Map(agents.map(({ id, name }) => [id, name]));
 
@@ -29,8 +30,10 @@ function fingerprint(value) {
 }
 
 function updateMembers(before, next, skills, affected = new Set()) {
+  const external = new Set(subscriptionGroups(next).map(({ id }) => id));
   for (const [agent, groups] of Object.entries(next.presets)) {
     for (const [tag, members] of Object.entries(groups)) {
+      if (external.has(tag)) continue;
       const ids = new Set(members);
       for (const skill of skills) {
         const wanted = tag === skill.tags[0];
@@ -49,7 +52,8 @@ function updateMembers(before, next, skills, affected = new Set()) {
 function setPreset(next, agent, tag, enabled) {
   const groups = next.presets[agent] ||= {};
   if (enabled) {
-    const members = next.skills.filter((skill) => skill.tags[0] === tag).map((skill) => skill.id);
+    const members = subscriptionGroups(next).find(({ id }) => id === tag)?.members.slice()
+      ?? next.skills.filter((skill) => skill.tags[0] === tag).map((skill) => skill.id);
     if (!members.length) throw new Error('This preset has no skills yet.');
     groups[tag] = members;
   } else delete groups[tag];

@@ -7,6 +7,11 @@ function invoke<K extends keyof Requests>(method: K, ...args: Parameters<Request
 }
 
 const api: DesktopApi = {
+  previewPublication: (...args) => invoke('previewPublication', ...args),
+  publish: (...args) => invoke('publish', ...args),
+  previewSubscription: (...args) => invoke('previewSubscription', ...args),
+  confirmSubscription: (...args) => invoke('confirmSubscription', ...args),
+  checkSubscriptions: () => invoke('checkSubscriptions'),
   usage: (...args) => invoke('usage', ...args),
   previewChange: (...args) => invoke('previewChange', ...args),
   commitChange: (...args) => invoke('commitChange', ...args),

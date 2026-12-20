@@ -237,6 +237,25 @@
   line-height: 1.55;
 }
 
+.skill-desc svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-inline-end: 5px;
+  color: var(--accent-text);
+}
+
+.note-editor {
+  display: block;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.note-local {
+  margin-right: auto;
+  font-size: var(--type-caption);
+  color: var(--text-muted);
+}
+
 .skill-card__foot {
   display: flex;
   align-items: center;

@@ -67,15 +67,22 @@ export type VersionPreview = Comparison & { token: string; current?: string; lat
 export type VersionItem = { token: string; savedAt: string; version?: string; reason: 'update' | 'restore' | 'sync' };
 export type UpdatePreference = 'ignore' | 'unignore' | 'lock' | 'unlock';
 
-export type SyncReview = { token: string; first: boolean; total: number; flagged: number; conflicts: number; stale: boolean };
-export type SyncFile = { path: string; action: 'add' | 'change' | 'remove' | 'history'; commit?: string; sensitive: boolean };
-export type SyncReviewDetails = { files: SyncFile[]; conflicts: (SyncFile & { local: boolean; remote: boolean })[] };
+export type SyncReview = { token: string; first: boolean; migration?: boolean; total: number; flagged: number; conflicts: number; stale: boolean };
+export type SyncFile = { path: string; action: 'add' | 'change' | 'remove' | 'history'; commit?: string; choice?: string; sensitive: boolean };
+type SyncInventory = { references: string[]; fullSkills: string[] };
+export type SyncReviewDetails = SyncInventory & {
+  files: SyncFile[];
+  grouped: string[];
+  remoteInventory?: SyncInventory;
+  conflicts: (SyncFile & { local: boolean; remote: boolean })[];
+};
 export type SyncChoice = { path: string; side: 'local' | 'remote' };
 export type SyncEvent = {
   time: string;
   kind: 'success' | 'error' | 'review';
   error?: string;
   count?: number;
+  references?: number;
   commit?: string;
   copies?: string;
   conflicts?: number;

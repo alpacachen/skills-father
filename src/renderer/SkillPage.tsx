@@ -2,14 +2,14 @@ import { Command, LayoutGrid, Rows3, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLanguage } from './i18n';
 import { platform } from './platform';
-import type { SkillPresentation } from '../shared/types';
+export { matchesSkill } from './skillNotes.mjs';
 
 const mac = platform === 'darwin';
 
 type Layout = 'grid' | 'list';
 
 export function SkillPage({ page, hidden, header, children }: {
-  page: 'agent' | 'library' | 'market';
+  page: 'agent' | 'library' | 'market' | 'subscriptions';
   hidden?: boolean;
   header: ReactNode;
   children: ReactNode;
@@ -34,12 +34,6 @@ export function SkillPage({ page, hidden, header, children }: {
       {children}
     </section>
   );
-}
-
-export function matchesSkill(skill: SkillPresentation & { name: string; description?: string }, query: string) {
-  if (!query.trim()) return true;
-  const text = [skill.name, skill.description, skill.publisher, skill.githubAuthor].join(' ').toLowerCase();
-  return query.toLowerCase().trim().split(/\s+/).every((term) => text.includes(term));
 }
 
 export function SkillSearch({ value, onChange, onSearch, onSubmit, label, active = true }: {

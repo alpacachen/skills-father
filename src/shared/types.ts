@@ -1,5 +1,7 @@
 import type { SourceHint, SyncChoice, SyncEvent, SyncReview, SyncReviewDetails, FileDiff, VersionPreview, WorkspaceApi } from './features';
 export type * from './features';
+import type { LibrarySubscription, SharingApi, SharingSettings, PublicationStatus } from './sharing';
+export type * from './sharing';
 
 export type MarketSource = 'skillhub' | 'skills-sh';
 export type MarketSort = 'default' | 'downloads' | 'installs' | 'stars' | 'updated_at' | 'score' | 'trending' | 'hot';
@@ -67,6 +69,8 @@ export type LibrarySkill = SkillPresentation & {
   localSource?: { file: string; allowFlat: boolean };
 };
 export type Library = {
+  subscriptions?: LibrarySubscription[];
+  sharing?: SharingSettings;
   tags: Tag[];
   skills: LibrarySkill[];
   presets: Record<string, Record<string, string[]>>;
@@ -102,6 +106,7 @@ export type UpdateStatus = { current: string; issue?: 'download' | 'install' | '
   | { status: 'ready' | 'installing'; version: string }
 );
 export type BackupStatus = {
+  publication?: PublicationStatus;
   configured: boolean;
   reauthorizationRequired: boolean;
   needsFirstSync: boolean;
@@ -117,7 +122,7 @@ export type BackupStatus = {
   notice: { kind: 'success' | 'error'; text: string } | null;
 };
 
-export interface DesktopApi extends WorkspaceApi {
+export interface DesktopApi extends WorkspaceApi, SharingApi {
   detect(): Promise<Agent[]>;
   skills(id: string): Promise<Catalog>;
   readAgentSkill(id: string, file: string): Promise<SkillPreview>;

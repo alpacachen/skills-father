@@ -1,5 +1,13 @@
 [
   [
+    "^Couldn’t restore the synced version of (.+)\\. Check its source and try again\\.$",
+    "无法恢复 $1 的指定版本。请检查来源后重试，本机技能库未更改。"
+  ],
+  [
+    "^A local folder conflicts with the synced skill (.+)\\. Move it aside and retry\\.$",
+    "本地文件夹与待同步的技能 $1 同名，请移走冲突的文件夹后重试。"
+  ],
+  [
     "^Upstream lookup failed \\(HTTP (\\d+)\\)\\.$",
     "上游查询失败（HTTP $1）。"
   ],

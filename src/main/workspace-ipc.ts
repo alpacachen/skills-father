@@ -28,6 +28,11 @@ export function workspaceHandlers(handle: Register, deps: {
     return result;
   }
 
+  handle('previewPublication', (_, tags) => backup.previewPublication(tags));
+  handle('publish', (_, token) => change(backup.publish(token)));
+  handle('previewSubscription', (_, input, remove) => backup.previewSubscription(input, remove));
+  handle('confirmSubscription', (_, token) => change(backup.confirmSubscription(token)));
+  handle('checkSubscriptions', () => backup.checkSubscriptions());
   handle('usage', (_, id) => library.usage(detected(), id));
   handle('previewChange', (_, action) => library.previewChange(action, agents()));
   handle('commitChange', (_, action, stamp) => change(library.commitChange(action, agents(), stamp)));

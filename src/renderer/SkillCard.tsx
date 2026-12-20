@@ -1,6 +1,7 @@
-import { ArrowUpRight, BookPlus, Ellipsis, FileText, FolderOpen, Trash2, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BookPlus, Ellipsis, FileText, FolderOpen, StickyNote, Trash2, type LucideIcon } from 'lucide-react';
 import { lazy, Suspense, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SkillSymbol } from './SkillSymbol';
+import { NoteEditor, type SkillNote } from './SkillNote';
 import { useLanguage } from './i18n';
 import { githubAvatarUrl } from './marketIdentity.mjs';
 import { platform } from './platform';
@@ -48,9 +49,10 @@ function navigateActions(event: KeyboardEvent<HTMLDivElement>, trigger: HTMLButt
   items[index].focus();
 }
 
-export function SkillCard({ name, description, presentation, loadContent, unavailableMessage, listingUrl, reveal, trash, trashLink, manage, more = [], action, children }: {
+export function SkillCard({ name, description, note, presentation, loadContent, unavailableMessage, listingUrl, reveal, trash, trashLink, manage, more = [], action, children }: {
   name: string;
   description?: string;
+  note?: SkillNote;
   presentation: SkillPresentation;
   loadContent?: () => Promise<SkillPreview>;
   unavailableMessage?: string;
@@ -65,6 +67,7 @@ export function SkillCard({ name, description, presentation, loadContent, unavai
 }) {
   const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [editingNote, setEditingNote] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [failedIcon, setFailedIcon] = useState<string>();
@@ -81,7 +84,9 @@ export function SkillCard({ name, description, presentation, loadContent, unavai
   const trashLabel = t(trashLink ? 'Remove local link' : platform === 'win32' ? 'Move to Recycle Bin' : 'Move to Trash');
   const folderLabel = t('Show in folder');
   const manageLabel = t('Manage with Skills Father');
+  const noteLabel = t(note?.text ? 'Edit note' : 'Add note');
   const actions = [
+    ...(note ? [{ key: 'note', Icon: StickyNote, label: noteLabel, tip: noteLabel, execute: () => setEditingNote(true) }] : []),
     ...(manage ? [{ key: 'manage', Icon: BookPlus, label: manageLabel, tip: manageLabel, execute: () => {
       setOpen(false);
       manage();
@@ -112,7 +117,7 @@ export function SkillCard({ name, description, presentation, loadContent, unavai
         <button
           type="button"
           className="skill-card__hit"
-          title={name}
+          title={note?.text || name}
           aria-label={t('View details for {name}', { name })}
           onClick={() => setOpen(true)}
         />
@@ -146,7 +151,11 @@ export function SkillCard({ name, description, presentation, loadContent, unavai
               )}
             </div>
           </div>
-          {description && <p className="skill-desc" title={description}>{description}</p>}
+          {note?.text ? (
+            <p className="skill-desc" dir="auto">
+              <StickyNote size={13} aria-hidden="true" /><span className="sr-only">{t('Personal note')} </span>{note.text}
+            </p>
+          ) : description && <p className="skill-desc" title={description}>{description}</p>}
         </div>
         <div className="skill-card__foot">
           {(publisher || githubAuthor || avatar) && (
@@ -217,6 +226,7 @@ export function SkillCard({ name, description, presentation, loadContent, unavai
           </div>
         </DialogBody>
       </Dialog>
+      {editingNote && note && <NoteEditor name={name} note={note} close={() => setEditingNote(false)} />}
     </li>
   );
 }

@@ -88,7 +88,7 @@ export function BackupPanel({ library, agents }: {
           <div className="backup-mark"><GitFork size={20} aria-hidden="true" /></div>
           <div className="backup-id">
             <strong>{status.login ? `@${status.login}` : t('GitHub account')}</strong>
-            <span>{status.login ? `${status.login}/${status.repository}` : t('Sync all files in your skills folder and your presets')}</span>
+            <span>{status.login ? `${status.login}/${status.repository}` : t('Sync your skills and presets across devices')}</span>
           </div>
           {working === 'authorizing' ? (
             <Button disabled={busy === 'busy'} onClick={() => run(window.skillsFather.cancelBackupLogin)}>{t('Cancel sign-in')}</Button>
@@ -139,7 +139,7 @@ export function BackupPanel({ library, agents }: {
             {status.review && !status.reauthorizationRequired && (
               <div className="sync-attention">
                 <div className="review-main">
-                  <strong>{t(status.review.conflicts ? 'Resolve sync conflicts' : 'Review upload')}</strong>
+                  <strong>{t(status.review.conflicts ? 'Resolve sync conflicts' : status.review.migration ? 'Upgrade private sync' : 'Review upload')}</strong>
                   <p className="review-line">
                     {t('Changes to GitHub ({count})', { count: status.review.total })}
                     {!!status.review.conflicts && <span>{t('Conflicts ({count})', { count: status.review.conflicts })}</span>}

@@ -5,10 +5,13 @@ const { readJson, writeJson } = require('./json-store.cjs');
 const { scanLocal, verifyOriginal, verifyBroken } = require('./organizer.cjs');
 const { createImportSessions } = require('./import-sessions.cjs');
 const { fingerprint, getStat, updateMembers, setPreset, resolveRoots, sharesRoot, physicalRoot } = require('./deployment.cjs');
+const { localManifest } = require('./skill-package.cjs');
 const { readSkillFiles } = require('./skill-updates.cjs');
 const { deploymentRoot } = require('./agents.cjs');
 
 const stale = 'The skill files changed. Scan again before importing.';
+const staleRemoval = 'The subscription changed. Review it again.';
+const replacedFolder = 'The library folder no longer matches this skill. Restore the original folder before removing it.';
 const recoveryError = 'Couldn’t recover an interrupted skill transfer.';
 
 function createTransfers({ root, context, request, trashItem, skillPath, read, save, publicState,
@@ -17,18 +20,58 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
   const journal = path.join(root, '.pending-transfer.json');
   const displaced = (file, token) => path.join(path.dirname(file), '.skills-father-' + token, path.basename(file));
   const stagePath = (token) => path.join(root, '.transfer-' + token);
+  const retiredPath = (token, item) => path.join(stagePath(token), '.retired', path.basename(skillPath(item)));
+
+  async function inspectRetirement({ id, name, origin }) {
+    const file = skillPath({ name });
+    const stat = await getStat(file);
+    if (!stat) return { id, name, missing: true };
+    if (!stat.isDirectory()) throw new Error(replacedFolder);
+    if (!trashItem) throw new Error('Couldn’t move this skill to the system trash.');
+    const { files, digest } = await readSkillFiles(file);
+    if (!files.has('SKILL.md')) throw new Error(replacedFolder);
+    if (digest !== origin?.digest) {
+      const manifest = await localManifest(path.join(file, 'SKILL.md')).catch((error) => {
+        if (error.code === 'INVALID_SKILL_MANIFEST') throw new Error(replacedFolder);
+        throw error;
+      });
+      if (manifest.name !== name) throw new Error(replacedFolder);
+    }
+    return { id, name, dev: stat.dev, ino: stat.ino, digest };
+  }
+
+  // The old directory stays outside the Git worktree until the index commits.
+  // A failed trash operation leaves the journal and staged data for a retry.
+  async function recoverRetirements(token, items, committed) {
+    for (const item of items) {
+      if (item.missing) continue;
+      const backup = retiredPath(token, item);
+      const stat = await getStat(backup);
+      if (!stat) continue;
+      if (!stat.isDirectory() || stat.dev !== item.dev || stat.ino !== item.ino) throw new Error(recoveryError);
+      if (committed) {
+        try { await trashItem(backup); } catch { /* The OS may have completed the move. */ }
+        if (await getStat(backup)) return false;
+      } else {
+        const destination = skillPath(item);
+        if (await getStat(destination)) throw new Error(recoveryError);
+        await fs.rename(backup, destination);
+      }
+    }
+    return true;
+  }
 
   // A newly installed directory is removed during rollback only if its inode
   // still belongs to this batch. Never delete a path supplied by the renderer.
   async function recover(state) {
     const record = await readJson(journal);
     if (!record) return;
-    const { token, originals, added, operations } = record;
-    if (!/^[a-f\d-]{36}$/.test(token) || ![originals, added, operations].every(Array.isArray)) throw new Error(recoveryError);
+    const { token, originals, added, operations, retirements = [] } = record;
+    if (!/^[a-f\d-]{36}$/.test(token) || ![originals, added, operations, retirements].every(Array.isArray)) throw new Error(recoveryError);
     const committed = state.lastTransfer === token || record.committed;
-    if (committed) {
-      if (!record.committed) await writeJson(journal, { ...record, committed: true });
-    } else {
+    if (committed && !record.committed) await writeJson(journal, { ...record, committed: true });
+    if (!await recoverRetirements(token, retirements, committed)) return;
+    if (!committed) {
       for (const operation of [...operations].reverse()) {
         const stat = await getStat(operation.file);
         if (operation.create && await ownsLink(operation.file, operation.target, stat)) {
@@ -128,8 +171,14 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
   }
 
   async function apply(input, detected, stamp) {
-    const { before, next, plan, additions, originals, impact } = await prepare(input, detected);
-    if (impact.stamp !== stamp) throw new Error('The deployment changed. Review the impact again.');
+    const prepared = await prepare(input, detected);
+    if (prepared.impact.stamp !== stamp) throw new Error('The deployment changed. Review the impact again.');
+    const result = await commit(prepared);
+    await sessions.close(input.token);
+    return result;
+  }
+
+  async function commit({ before, next, plan, additions, originals = [], retirements = [] }) {
     if (plan.conflict) throw new Error(plan.conflict);
     if (await getStat(journal)) throw new Error('The previous transfer still has original files waiting to be moved to the trash.');
     const token = randomUUID();
@@ -151,7 +200,8 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
       for (const original of originals) await verifyOriginal(original, context, root);
       await fs.mkdir(path.join(root, 'skills'), { recursive: true });
       const parents = new Set(originals.map(({ original }) => path.dirname(displaced(original, token))));
-      await writeJson(journal, { token, added, originals, operations: plan.operations });
+      if (retirements.length) await fs.mkdir(path.join(stage, '.retired'));
+      await writeJson(journal, { token, added, originals, retirements, operations: plan.operations });
       journaled = true;
       for (const dir of parents) await fs.mkdir(dir);
       for (const { original, dev, ino } of originals) {
@@ -165,6 +215,17 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
         await fs.rename(path.join(stage, name), destination);
       }
       for (const operation of plan.operations) await changeLink(operation);
+      for (const item of retirements) {
+        const file = skillPath(item);
+        const stat = await getStat(file);
+        if (!stat && item.missing) continue;
+        if (!stat?.isDirectory() || stat.dev !== item.dev || stat.ino !== item.ino) throw new Error(staleRemoval);
+        const backup = retiredPath(token, item);
+        await fs.rename(file, backup);
+        // Downloads may take minutes. Check the exact files we moved before
+        // committing the membership change, not just the earlier preview.
+        if ((await readSkillFiles(backup)).digest !== item.digest) throw new Error(staleRemoval);
+      }
       next.lastTransfer = token;
       await save(next);
     } catch (error) {
@@ -172,13 +233,12 @@ function createTransfers({ root, context, request, trashItem, skillPath, read, s
       else await fs.rm(stage, { recursive: true, force: true });
       throw error;
     }
-    await sessions.close(input.token);
     await recover(next).catch(() => {});
     return publicState(next);
   }
 
   return {
-    recover, sessions,
+    recover, sessions, commit, inspectRetirement,
     api: {
       scanLocal: async (detected) => {
         const managed = await serialize(read);

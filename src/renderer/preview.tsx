@@ -165,7 +165,42 @@ const exampleSync: BackupStatus = {
   device: null, working: null, notice: null,
 };
 
+const previewUrl = 'https://github.com/example/skills-father-public';
+let previewTags: string[] = [];
+let previewOwner = '';
+let removing = false;
 window.skillsFather = {
+  previewPublication: async (ids) => {
+    previewTags = ids;
+    const presets = tags.filter((tag) => ids.includes(tag.id)).map((tag) => ({
+      ...tag, skills: library.skills.filter((skill) => skill.tags[0] === tag.id)
+        .map(({ name, key }) => ({ name, source: name === 'ui-review' ? 'bundled' : key })),
+    }));
+    const files = ids.includes('design') ? ['skills/ui-review/SKILL.md', 'skills/ui-review/examples.md'] : [];
+    return { token: 'example', url: previewUrl, tags: ids, creating: !library.sharing, presets, files };
+  },
+  publish: async () => {
+    library.sharing = { owner: 'example', privateId: 42, publicId: 43, tags: previewTags };
+    exampleSync.publication = { state: 'published', url: previewUrl };
+    return { ...exampleSync };
+  },
+  previewSubscription: async (input, remove = false) => {
+    previewOwner = input.replace(/^https:\/\/github\.com\/|^@/, '').split('/')[0];
+    removing = remove;
+    const existing = !!library.subscriptions?.some(({ owner }) => owner === previewOwner);
+    const skills = library.skills.slice(0, 3).map(({ name, key }) => ({ name, source: key }));
+    return { token: 'example', owner: previewOwner, existing, remove, current: existing && !remove, groupChanges: [],
+      presets: remove ? [] : [{ id: 'tools', name: 'Studio tools', skills }],
+      added: existing ? [] : skills.map(({ name }) => name), removed: remove ? skills.map(({ name }) => name) : [],
+      uninstall: [], modified: [], impact: { ...impact, changes: [] } };
+  },
+  confirmSubscription: async () => {
+    library.subscriptions = (library.subscriptions || []).filter(({ owner }) => owner !== previewOwner);
+    if (!removing) library.subscriptions.push({ owner: previewOwner, ownerId: 1, repoId: 2, digest: 'example', revision: 'example',
+      groups: [{ id: previewOwner + '-tools', remoteId: 'tools', name: 'Studio tools', members: ['s1', 's2', 's3'] }] });
+    return { ...library };
+  },
+  checkSubscriptions: async () => library.subscriptions?.map(({ owner }) => ({ owner, status: 'current' })) ?? [],
   usage: async (id) => !id || id === placement.id ? [placement] : [],
   previewChange: async () => impact,
   commitChange: async () => library,
@@ -189,7 +224,7 @@ window.skillsFather = {
   setUpdatePolicy: async () => library,
   repositoryFolders: async (repo) => ({ repo, folders: [] }),
   onSyncStatusChanged: () => () => {},
-  syncReview: async () => ({ files: [], conflicts: [] }),
+  syncReview: async () => ({ files: [], conflicts: [], references: [], fullSkills: [], grouped: [] }),
   compareSync: async () => exampleFiles.diffs[0],
   approveSync: async () => exampleSync,
   exportSyncCopy: async () => false,

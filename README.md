@@ -54,10 +54,11 @@ Leave system protections enabled.
 
 ## Manage your skills
 
-Each skill belongs to one preset. Each agent can use several presets.
+Each skill has one primary preset. Multiple agents and subscriptions can use the same installed copy.
 
 - **Import skills** from SkillHub or skills.sh. Paste a public GitHub URL or `owner/repo`, or drop a folder or ZIP onto **Marketplace** to import a batch.
 - **Save skills for later.** Bookmark a search result or follow a repository to see new skills as they appear.
+- **Add a personal note** from a library card’s **More** menu. Library and agent cards show your note first. Search matches both your note and the original description. Notes stay on this device.
 - **Merge duplicates** in **Library → Organize**. Compare versions and review which originals will move to the trash and where links will be created. **Copy only** leaves shared originals in place.
 - **Review updates** line by line in **Update center**. Skip a release, lock a version or update several skills together. Restore a previous copy from **Version history**.
 - **Add your own skills** without a remote source. If you publish one later, use **Connect source** to track the matching GitHub folder.
@@ -75,7 +76,11 @@ Click the agent icons on a library card to check the links and, where available,
 
 ## Sync across computers
 
-Optional **GitHub sync** stores your library files and presets in a private `skills-father-backup` repository. **Skills kept only in an agent’s folder stay on that device.** No Git or GitHub CLI installation is required.
+**GitHub sync** keeps presets and skills in your private `skills-father-backup` repository. No Git or GitHub CLI installation is required.
+
+- **Unmodified third-party skills** sync by source and version. Other devices download and verify the same release.
+- **Your own skills, edited copies and packages without a verifiable version** sync with all their files.
+- **Skills kept only in an agent’s folder** stay on that device.
 
 > **Before connecting**<br>
 > GitHub’s [`repo` permission](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps) can cover other private repositories. Tokens are stored in plain text in local app data, outside the library. **Disconnect** removes them from this device. [Permissions and sync details](docs/github-backup.md)
@@ -83,15 +88,29 @@ Optional **GitHub sync** stores your library files and presets in a private `ski
 When switching computers, click **Sync now** on the first and wait for it to finish. Then sync the second. The app syncs every five hours while open.
 
 <details>
-<summary><strong>First upload, conflicts and missing agents</strong></summary>
+<summary><strong>Upgrading, first upload and conflicts</strong></summary>
 
-Select **GitHub sync → Connect GitHub**. Use **Open skills folder** to review the files, including hidden and Git-ignored files. Each skill starts at `<name>/SKILL.md`. Move secrets outside the folder and rescan before uploading. Compare conflicting edits and choose a version per file.
+**Already syncing?** Update Skills Father on all devices first. On one device choose **GitHub sync → Sync now → Review changes → Upgrade and sync**. The upgrade keeps local folders and Git history. Sync the other devices afterward. If a version disappears from its source, the app looks for an exact copy in Git history. If none exists, it stops and keeps your current library intact.
+
+Select **GitHub sync → Connect GitHub**. Use **Open skills folder** to review the local files, including hidden and Git-ignored files. Each skill starts at `<name>/SKILL.md`. Move secrets outside the folder and rescan before uploading. Compare conflicting edits and choose a version per file.
 
 Agents with enabled presets stay in the sidebar even on computers without them. Edit their presets here. Once the app detects the agent, the next sync applies your selections.
 
 Overdue syncs run on startup or wake. Temporary failures retry after 1, 5 and 15 minutes. If you connected with v0.1.3 or earlier, choose **Reconnect GitHub** once per device.
 
 </details>
+
+## Share presets
+
+Connect GitHub on both sides. Your private library remains the place to edit.
+
+1. **Share** from the library. Pick presets, review the references and files, then publish and copy the link. Skills Father creates a separate public `skills-father-public` repository.
+2. **Subscribe** from **Subscriptions → Add subscription**. Paste the link or enter the owner's username. Review the contents, then choose which agents should use the new presets.
+3. **Review changes** when the publisher edits a preset. Subscribed presets are read-only. Your library and agent links stay as they are until you choose **Apply changes**.
+
+When you apply a removal or confirm **Unsubscribe**, skills that no other preset uses move to the system trash. Choose **Save to personal preset** before applying to keep a skill. Private sync carries the change to your other devices.
+
+Unmodified third-party skills are shared as references and get updates from the original developer. Original or edited skills follow the publisher's repository. Review those files before sharing. **Stopping sharing cannot erase Git history or existing copies.** [How sharing works](docs/sharing.md)
 
 ## Help and development
 

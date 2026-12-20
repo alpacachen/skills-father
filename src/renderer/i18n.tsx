@@ -37,6 +37,11 @@ export function useLanguage() {
   }
 
   function tagName(tag: Tag) {
+    const saved = /^saved(?:-([1-9]\d*))?$/.exec(tag.id);
+    if (saved) {
+      const suffix = saved[1] ? ' ' + saved[1] : '';
+      if (tag.name === 'Saved skills' + suffix) return t('Saved skills') + suffix;
+    }
     const original = defaultTagNames[tag.id];
     return original && (tag.name === original || tag.name === chinese[original]) ? t(original) : tag.name;
   }

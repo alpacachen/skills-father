@@ -122,6 +122,10 @@ async function skillFileHash(chunks, mode) {
   return hash.update(mode & 0o100 ? 'x' : '-').digest('hex');
 }
 
+function skillDigest(files) {
+  return createHash('sha256').update(JSON.stringify([...files])).digest('hex');
+}
+
 async function readSkillFiles(root, { local = false, flat } = {}) {
   const files = new Map();
   let size = 0;
@@ -145,8 +149,7 @@ async function readSkillFiles(root, { local = false, flat } = {}) {
   }
   if (!(await fs.lstat(root)).isDirectory()) throw unsupported('The skill package contains an unsupported file path or link.');
   await walk(root);
-  const digest = createHash('sha256').update(JSON.stringify([...files])).digest('hex');
-  return { files, digest, size, largestFile };
+  return { files, digest: skillDigest(files), size, largestFile };
 }
 
 /** @returns {{ path: string, status: 'added' | 'changed' | 'removed' }[]} */
@@ -158,4 +161,4 @@ function compareSkillFiles(before, after) {
   }));
 }
 
-module.exports = { createUpstreamLookup, readSkillFiles, compareSkillFiles, skillFileHash };
+module.exports = { createUpstreamLookup, readSkillFiles, compareSkillFiles, skillFileHash, skillDigest };

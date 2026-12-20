@@ -7,6 +7,8 @@ const { issueCredentials, hasCredentials, readConnection } = require('./github-c
 const { includesPath } = require('./deployment.cjs');
 const { syncLibrary } = require('./library-sync.cjs');
 const { safeSyncMessage } = require('./sensitive.cjs');
+const { createGitHubSubscriptions } = require('./github-subscriptions.cjs');
+const { createGitHubPublication } = require('./github-publication.cjs');
 
 const repository = 'skills-father-backup';
 const syncInterval = 5 * 60 * 60 * 1000;
@@ -27,6 +29,8 @@ function createGitHubBackup({
   let retry = null;
   let statusRevision = 0;
   const historyFile = path.join(directory, 'github-sync-history.json');
+  const publication = createGitHubPublication({ directory, api, library, withAccount, onRestore,
+    syncPrivate: (connection, token, preflight) => sync(connection, token, undefined, preflight) });
 
   function publishStatus() {
     statusRevision++;
@@ -66,7 +70,7 @@ function createGitHubBackup({
     }
   }
 
-  async function sync(connection, token, approval) {
+  async function sync(connection, token, approval, preflight = false) {
     async function verifiedRepository() {
       const info = await (await api(endpoint(connection.login), token)).json();
       requirePrivateRepository(info, connection.repositoryId);
@@ -88,14 +92,17 @@ function createGitHubBackup({
     if (review) {
       await record(connection, { kind: 'review', conflicts: review.summary.conflicts, flagged: review.summary.flagged });
       publishStatus();
-      return;
+      return false;
     }
     const { remoteSha, hash, lastBackup, ...credentials } = connection;
     await writeJson(stateFile, { ...credentials, gitHead: result.commit,
       lastSync: new Date().toISOString(), pendingAgents: result.skipped });
     notice = { kind: 'success', text: 'Library synced.' };
-    await record(connection, { kind: 'success', commit: result.commit, count: result.count, copies: result.copies });
+    await record(connection, { kind: 'success', commit: result.commit, count: result.count,
+      references: result.references, copies: result.copies });
+    if (!preflight) await publication.afterSync(connection, token, result.commit);
     publishStatus();
+    return true;
   }
 
   async function connect(result) {
@@ -227,14 +234,42 @@ function createGitHubBackup({
     return connection.accessToken;
   }
 
+  async function withAccount(run, readOnly = false) {
+    const revision = statusRevision;
+    const connection = await readConnection(stateFile);
+    if (!hasCredentials(connection) || reauthorizationRequired || !connection.login) {
+      throw new Error('Connect GitHub to share or subscribe.');
+    }
+    if (work || flow || revision !== statusRevision) throw new Error('Wait for GitHub sync to finish.');
+    work = 'syncing';
+    let released = false;
+    try {
+      const token = await accessToken(connection);
+      // Token rotation writes the connection. Once that is done a read-only
+      // catalog request must not consume a scheduled or manual private sync.
+      if (readOnly) { work = null; released = true; }
+      return await run(connection, token);
+    } catch (error) {
+      if (error instanceof GitHubAuthorizationError && revision === statusRevision) {
+        reauthorizationRequired = true;
+        publishStatus();
+      }
+      throw error;
+    } finally {
+      if (!released) work = null;
+    }
+  }
+  const readAccount = (run) => withAccount(run, true);
+
   async function status() {
     const revision = statusRevision;
     const connection = await readConnection(stateFile);
     const entries = await history(connection);
+    const sharing = await publication.status(connection);
     // A reconnect can finish during either read. Never pair old credentials with the new idle state.
     if (revision !== statusRevision) return status();
     return {
-      review: review?.summary || null, history: entries,
+      review: review?.summary || null, history: entries, publication: sharing,
       configured, reauthorizationRequired: reauthorizationRequired || (!!connection && !hasCredentials(connection)),
       needsFirstSync: !!connection && !connection.gitHead,
       login: connection?.login || null, repository,
@@ -247,6 +282,9 @@ function createGitHubBackup({
 
   return {
     status,
+    ...createGitHubSubscriptions({ api, library, installedAgents, withAccount, readAccount, onRestore }),
+    previewPublication: publication.previewPublication,
+    async publish(token) { await publication.publish(token); return status(); },
     async begin() {
       if (!configured) throw new Error('GitHub sync is unavailable in this build.');
       if (work || flow) return status();
@@ -277,7 +315,15 @@ function createGitHubBackup({
       if (work) throw new Error('Wait for sync to finish before disconnecting.');
       work = 'disconnecting';
       stopLogin();
-      try { await fs.rm(stateFile, { force: true }); notice = null; review = null; retry = null; reauthorizationRequired = false; publishStatus(); }
+      try {
+        await fs.rm(stateFile, { force: true });
+        await publication.disconnect();
+        notice = null;
+        review = null;
+        retry = null;
+        reauthorizationRequired = false;
+        publishStatus();
+      }
       finally { work = null; }
       return status();
     },

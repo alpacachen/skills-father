@@ -3,6 +3,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const git = require('isomorphic-git');
 const { safePath } = require('./skill-package.cjs');
+const { skillFileHash } = require('./skill-updates.cjs');
 
 function blob(bytes, mode = '100644') {
   const oid = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
@@ -13,10 +14,12 @@ function same(a, b) {
   return a?.oid === b?.oid && a?.mode === b?.mode;
 }
 
+function validGitPath(name) {
+  return typeof name === 'string' && safePath(name) && !name.split('/').some((part) => /^(?:\.git|git~1)$/i.test(part));
+}
+
 function checkPath(name) {
-  if (!safePath(name) || name.split('/').some((part) => /^(?:\.git|git~1)$/i.test(part))) {
-    throw new Error('The library contains an unsafe or incompatible Git path.');
-  }
+  if (!validGitPath(name)) throw new Error('The library contains an unsafe or incompatible Git path.');
 }
 
 function checkLink(file, bytes) {
@@ -38,19 +41,24 @@ async function readFile(file, name, stat, tracked) {
   return blob(bytes, link ? '120000' : executable ? '100755' : '100644');
 }
 
-async function worktree(dir, tracked, keepContentsFor) {
+async function worktree(dir, tracked, keepContentsFor, { hashSkills = false, packageRoot = false } = {}) {
   const files = new Map();
   async function visit(folder, prefix) {
     for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
-      if (!prefix && entry.name === '.git') continue;
+      if (!packageRoot && !prefix && entry.name === '.git') continue;
       const name = prefix + entry.name;
       checkPath(name);
       const file = path.join(folder, entry.name);
       if (entry.isDirectory()) await visit(file, name + '/');
       else {
         const entry = await readFile(file, name, await fs.lstat(file), tracked.get(name));
+        const { oid, mode } = entry;
+        // Compare the exact bytes from this scan with the installation receipt.
+        // A second walk could classify an edit differently from the Git diff.
+        const hash = hashSkills && (prefix || packageRoot)
+          ? await skillFileHash([entry.bytes], mode === '100755' ? 0o755 : 0o644) : undefined;
         // A user-edited catalog may not exist in Git's object store yet.
-        files.set(name, name === keepContentsFor ? entry : { oid: entry.oid, mode: entry.mode });
+        files.set(name, name === keepContentsFor ? entry : { oid, mode, hash });
       }
     }
   }
@@ -86,18 +94,27 @@ function matches(a, b) {
   return a.size === b.size && [...a].every(([key, entry]) => same(entry, b.get(key)));
 }
 
+function mergeSide(name, old, local, remote, referenceBases) {
+  if (same(local, remote)) return 'same';
+  // When both devices customized a reference, the common Git commit has
+  // no payload. An absent path can be a deliberate deletion on either side.
+  if (referenceBases?.has(name.split('/')[0])) return 'conflict';
+  if (same(old, local)) return 'remote';
+  if (same(old, remote)) return 'local';
+  return 'conflict';
+}
+
 // Merge whole files only. Never put textual conflict markers into live skills.
-function reconcile(base, local, remote, resolutions) {
+function reconcile(base, local, remote, resolutions, referenceBases) {
   const result = new Map();
   const names = new Map();
   for (const name of new Set([...base.keys(), ...local.keys(), ...remote.keys()])) {
     checkPath(name);
     const a = local.get(name);
     const b = remote.get(name);
-    const old = base.get(name);
-    const conflict = !same(a, b) && !same(old, a) && !same(old, b);
-    if (conflict && !resolutions?.has(name)) throw new Error(`Both devices changed this file: ${name}`);
-    const remoteWins = conflict ? resolutions.get(name) === 'remote' : same(old, a);
+    const side = mergeSide(name, base.get(name), a, b, referenceBases);
+    if (side === 'conflict' && !resolutions?.has(name)) throw new Error(`Both devices changed this file: ${name}`);
+    const remoteWins = (side === 'conflict' ? resolutions.get(name) : side) === 'remote';
     const file = remoteWins ? b : a;
     if (!file) continue;
     const parts = name.split('/');
@@ -113,6 +130,7 @@ function reconcile(base, local, remote, resolutions) {
 }
 
 async function contents(repo, entry) {
+  if (entry.read) return entry.read();
   return entry.bytes ?? Buffer.from((await git.readBlob({ ...repo, oid: entry.oid })).blob);
 }
 
@@ -201,4 +219,4 @@ async function applyFiles(repo, before, after, commit) {
   await fs.rm(stage, { recursive: true, force: true });
 }
 
-module.exports = { blob, same, worktree, commitFiles, stagedFiles, matches, reconcile, contents, localBytes, applyFiles };
+module.exports = { blob, same, validGitPath, worktree, commitFiles, stagedFiles, matches, mergeSide, reconcile, contents, localBytes, applyFiles };

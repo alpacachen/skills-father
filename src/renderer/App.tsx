@@ -1,4 +1,4 @@
-import { CloudSync, Compass, Library as LibraryIcon, Moon, Settings as SettingsIcon, Sun, Terminal } from 'lucide-react';
+import { CloudSync, Compass, Library as LibraryIcon, Moon, Rss, Settings as SettingsIcon, Sun, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import appIcon from '../../build/icon.png';
 import { AgentMark } from './AgentMark';
@@ -10,8 +10,12 @@ import { useLanguage } from './i18n';
 import { platform } from './platform';
 import { Settings } from './Settings';
 import { LibraryPanel } from './LibraryPanel';
+import { useSkillNotes } from './SkillNote';
 import { errorMessage } from './notices';
 import { useSubscriptions } from './subscriptions';
+import { SharePresets } from './SharePresets';
+import { SubscriptionPanel } from './SubscriptionPanel';
+import { useCatalogChecks } from './useCatalogChecks';
 import { useTheme } from './theme';
 import { Button, Status } from './ui';
 import type { Agent, BackupStatus, Library, MarketSource, SkillUpdate } from '../shared/types';
@@ -23,16 +27,18 @@ export function App() {
   const { resolved, setTheme } = useTheme();
   const [detected, setDetected] = useState<Agent[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [page, navigate] = useState<'agent' | 'market' | 'library' | 'sync'>('agent');
+  const [page, navigate] = useState<'agent' | 'market' | 'library' | 'sync' | 'subscriptions'>('agent');
   const [suggestion, setSuggestion] = useState<string | null>(null);
   const [focusTag, setFocusTag] = useState<string | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
+  const noteFor = useSkillNotes(library);
   const [libraryFailed, setLibraryFailed] = useState(false);
   const [source, setSource] = useState<MarketSource>(() => localStorage.getItem('market-source') === 'skills-sh' ? 'skills-sh' : 'skillhub');
   const [scanning, setScanning] = useState(true);
   const [scanFailed, setScanFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const [syncStatus, setSyncStatus] = useState<BackupStatus | null>(null);
+  const catalogs = useCatalogChecks(library, syncStatus);
   const subscriptions = useSubscriptions();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const update = useAppUpdate();
@@ -221,6 +227,11 @@ export function App() {
               <CloudSync size={17} aria-hidden="true" /><span className="nav-row__label">{t('GitHub sync')}</span>
               {syncAttention && <span className="attention-dot" title={t('Needs attention')} aria-label={t('Needs attention')} />}
             </button>
+            <button type="button" className="nav-row" aria-current={page === 'subscriptions' ? 'page' : undefined}
+              aria-label={t('Subscriptions')} title={t('Subscriptions')} onClick={() => setPage('subscriptions')}>
+              <Rss size={17} aria-hidden="true" /><span className="nav-row__label">{t('Subscriptions')}</span>
+              {catalogs.pending > 0 && <span className="nav-badge">{catalogs.pending}</span>}
+            </button>
           </nav>
 
           {agentNavigation(agents.filter((entry) => entry.location !== null), t('Local agents'))}
@@ -253,11 +264,16 @@ export function App() {
             )}
             <MarketPanel active={page === 'market'} source={source} library={library} onSaved={saveChanges} />
             {page === 'library' && (library
-              ? <LibraryPanel agents={agents} state={library} onSaved={saveChanges} updates={skillUpdates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
+              ? <LibraryPanel agents={agents} state={library} noteFor={noteFor} onSaved={saveChanges} updates={skillUpdates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
+                sharing={<SharePresets library={library} status={syncStatus} onSync={() => setPage('sync')} onStatus={setSyncStatus} />}
                 onAgent={(id) => { setSelected(id); setPage('agent'); }}
                 onReviewed={reviewUpdate} onBrowse={() => setPage('market')} />
               : !libraryFailed && <Status>{t('Loading library…')}</Status>)}
             {page === 'sync' && <BackupPanel library={library} agents={agents} />}
+            {page === 'subscriptions' && (library
+              ? <SubscriptionPanel state={library} status={syncStatus} overview={catalogs} onSaved={librarySaved}
+                onSync={() => setPage('sync')} noteFor={noteFor} />
+              : !libraryFailed && <Status>{t('Loading library…')}</Status>)}
             {scanFailed && (page === 'agent' || !agents.length) && (
               <div className="notice-row u-mb-12">
                 <Status tone="error">{t('Couldn’t scan for agents.')}</Status>
@@ -265,7 +281,7 @@ export function App() {
               </div>
             )}
             {page === 'agent' && agent && <AgentPanel key={agent.id + ':' + agent.location} agent={agent} revision={revision}
-              library={library} onSaved={saveChanges} start={start} />}
+              library={library} noteFor={noteFor} onSaved={saveChanges} start={start} />}
             {page === 'agent' && !agent && !scanFailed && (
               <section aria-label={t('Local agents')}>
                 <div className="empty welcome">

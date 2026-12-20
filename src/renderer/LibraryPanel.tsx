@@ -1,10 +1,11 @@
-import { ArrowUpCircle, FolderSearch, History, Link2, LockKeyhole, Search, Tag } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowUpCircle, FolderSearch, Globe2, History, Link2, LockKeyhole, Search, Tag } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import type { Agent, Library, LibrarySkill, SkillUpdate } from '../shared/types';
 import { useLanguage } from './i18n';
 import { SkillPage, SkillSearch, matchesSkill } from './SkillPage';
 import { TagDot } from './SkillSymbol';
 import { SkillCard } from './SkillCard';
+import type { NoteFor } from './SkillNote';
 import { ChooseTag, ManageTags } from './PresetControls';
 import { UsageButton, UsageDialog, useUsage } from './Impact';
 import { ImportDialog } from './ImportDialog';
@@ -13,12 +14,15 @@ import { UpdateCenter } from './UpdateCenter';
 import type { Subscriptions } from './subscriptions';
 import { Button } from './ui';
 import { localizeNotice } from './notices';
+import { deployableTags, presetMembers, subscribed } from './sharing.mjs';
 
 type Detail = { kind: 'source' | 'usage' | 'versions'; skill: LibrarySkill }
   | { kind: 'updates'; id?: string }
   | { kind: 'import'; repo?: string; folder?: string };
 
-export function LibraryPanel({ agents, state, onSaved, updates, checking, checkError, onCheck, onReviewed, onBrowse, onAgent, subscriptions }: {
+export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checking, checkError, onCheck, onReviewed, onBrowse, onAgent, subscriptions, sharing }: {
+  sharing: ReactNode;
+  noteFor: NoteFor;
   agents: Agent[]; state: Library; onSaved(state: Library): void; updates: SkillUpdate[]; checking: boolean; checkError: string;
   onCheck(): Promise<void>; onReviewed(id: string): void; onBrowse(): void; onAgent(id: string): void;
   subscriptions: Subscriptions;
@@ -29,20 +33,17 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
   const usage = useUsage(state, agents);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState('');
-  const filter = state.tags.some((tag) => tag.id === selected) ? selected : '';
-  const counts = new Map<string, number>();
-  for (const skill of state.skills) {
-    const tag = skill.tags[0];
-    counts.set(tag, (counts.get(tag) ?? 0) + 1);
-  }
+  const tags = deployableTags(state);
+  const filter = tags.some((tag) => tag.id === selected) ? selected : '';
+  const members = new Map(tags.map(({ id }) => [id, new Set(presetMembers(state, id))]));
   const updatesBySkill = new Map(updates.map((update) => [update.id, update]));
   const installedIds = new Set(state.skills.map(({ id }) => id));
   const unavailable = updates.filter((update) => installedIds.has(update.id) && update.status === 'unavailable').length;
   const available = updates.filter((update) => installedIds.has(update.id) && update.status === 'available').length;
   const showUpdates = selected === 'updates' && available > 0;
-  const skills = state.skills.filter((skill) => (!filter || skill.tags[0] === filter)
+  const skills = state.skills.filter((skill) => (!filter || members.get(filter)?.has(skill.id))
     && (!showUpdates || updatesBySkill.get(skill.id)?.status === 'available')
-    && matchesSkill(skill, query));
+    && matchesSkill(skill, query, noteFor(skill.id)?.text));
 
   return (
     <SkillPage page="library" header={(
@@ -62,6 +63,7 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
             {!!subscriptions.unread && <span className="nav-badge">{subscriptions.unread}</span>}
           </Button>
           <ManageTags state={state} onSaved={onSaved} />
+          {sharing}
         </div>
       </>
     )}>
@@ -78,10 +80,11 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
             <ArrowUpCircle size={14} aria-hidden="true" />{t('Updates')}<span className="plain-chip__count">{available}</span>
           </button>
         )}
-        {state.tags.map((tag) => {
-          const count = counts.get(tag.id) ?? 0;
+        {tags.map((tag) => {
+          const count = members.get(tag.id)?.size ?? 0;
           return (
             <button type="button" key={tag.id} className="plain-chip" aria-pressed={filter === tag.id} data-empty={count === 0 || undefined} onClick={() => setSelected(tag.id)}>
+              {state.sharing?.tags.includes(tag.id) && <Globe2 size={13} aria-label={t('Public preset')} />}
               <span>{tagName(tag)}</span><span className="plain-chip__count">{count}</span>
             </button>
           );
@@ -99,16 +102,19 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
       ) : (
         <ul className="skill-grid" aria-label={t('Skills in library')}>
           {skills.map((skill) => {
-            const tag = state.tags.find((entry) => entry.id === skill.tags[0]);
+            const tag = tags.find((entry) => entry.id === skill.tags[0]);
+            const tracked = subscribed(state, skill.id);
+            const personal = state.tags.some((entry) => entry.id === skill.tags[0]);
             const update = updatesBySkill.get(skill.id);
             return (
               <SkillCard
                 key={skill.id}
                 name={skill.name}
+                note={noteFor(skill.id)}
                 description={skill.description}
                 presentation={skill}
                 more={[
-                  { Icon: Link2, label: t('Connect source'), run: () => setDetail({ kind: 'source', skill }) },
+                  ...(tracked ? [] : [{ Icon: Link2, label: t('Connect source'), run: () => setDetail({ kind: 'source', skill }) }]),
                   { Icon: History, label: t('Version history'), run: () => setDetail({ kind: 'versions', skill }) },
                   ...(!skill.key.startsWith('local:') ? [{
                     Icon: ArrowUpCircle, label: t('Update preferences'), run: () => setDetail({ kind: 'updates', id: skill.id }),
@@ -124,7 +130,7 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
                 )}
                 loadContent={() => window.skillsFather.readLibrarySkill(skill.id)}
                 reveal={() => window.skillsFather.revealLibrarySkill(skill.id)}
-                trash={async () => {
+                trash={tracked ? undefined : async () => {
                   const next = await window.skillsFather.trashLibrarySkill(skill.id, language);
                   if (next) onSaved(next);
                 }}
@@ -133,15 +139,15 @@ export function LibraryPanel({ agents, state, onSaved, updates, checking, checkE
                 {tag && (
                   <ChooseTag
                     trigger={(
-                      <button type="button" className="chip chip-button" aria-label={t('Change preset for {name}', { name: skill.name })}
-                        title={tagName(tag)}>
+                      <button type="button" className="chip chip-button" aria-label={t(personal ? 'Change preset for {name}' : 'Save to personal preset', { name: skill.name })}
+                        title={personal ? tagName(tag) : t('Save to personal preset')}>
                         <TagDot id={tag.id} /><span>{tagName(tag)}</span>
                       </button>
                     )}
-                    title={t('Edit preset for {name}', { name: skill.name })}
+                    title={t(personal ? 'Edit preset for {name}' : 'Save to personal preset', { name: skill.name })}
                     action={t('Save')}
                     tags={state.tags}
-                    initial={skill.tags[0]}
+                    initial={personal ? skill.tags[0] : ''}
                     move={skill.id}
                     onSaved={onSaved}
                   />

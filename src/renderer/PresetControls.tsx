@@ -4,6 +4,7 @@ import { useLanguage } from './i18n';
 import { ImpactList } from './Impact';
 import { Reading, useReview } from './review';
 import { TagDot } from './SkillSymbol';
+import { deployableTags, presetMembers } from './sharing.mjs';
 import { errorMessage, localizeNotice } from './notices';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, Spinner } from './ui';
 import type { Agent, Library, Impact, DeploymentChange, Tag as SkillTag } from '../shared/types';
@@ -259,8 +260,8 @@ export function PresetPanel({ state, agent, onSaved, deployed, start }: {
     finally { setWorking(null); }
   }
 
-  const groups = state.tags
-    .map((tag) => ({ ...tag, members: state.skills.filter((skill) => skill.tags[0] === tag.id).map((skill) => skill.id) }))
+  const groups = deployableTags(state)
+    .map((tag) => ({ ...tag, members: presetMembers(state, tag.id) }))
     .filter((tag) => tag.members.length || applied[tag.id]);
 
   return (
