@@ -59,6 +59,7 @@ export type Tag = { id: string; name: string };
 export type LibrarySkill = SkillPresentation & {
   id: string;
   key: string;
+  updateSource: string | null;
   name: string;
   description: string;
   tags: [string];

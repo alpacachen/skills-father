@@ -60,7 +60,7 @@ Each skill has one primary preset. Multiple agents and subscriptions can use the
 - **Save skills for later.** Bookmark a search result or follow a repository to see new skills as they appear.
 - **Add a personal note** from a library card’s **More** menu. Library and agent cards show your note first. Search matches both your note and the original description. Notes stay on this device.
 - **Merge duplicates** in **Library → Organize**. Compare versions and review which originals will move to the trash and where links will be created. **Copy only** leaves shared originals in place.
-- **Review updates** line by line in **Update center**. Skip a release, lock a version or update several skills together. Restore a previous copy from **Version history**.
+- **Track updates** with the Local and Third-party labels on library cards. **Update center** shows available versions and their sources. Review changes and update several skills together. Lock or skip a version under **More → Update preferences**, or roll back in **Version history**.
 - **Add your own skills** without a remote source. If you publish one later, use **Connect source** to track the matching GitHub folder.
 
 <details>

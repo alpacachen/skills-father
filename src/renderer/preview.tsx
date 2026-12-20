@@ -61,10 +61,11 @@ const tags = [
 const library: Library = {
   tags,
   skills: [
-    { id: 's1', key: 'github:anthropics/skills/prompt-engineering', name: 'prompt-engineering', description: 'Structured prompts and templates.', tags: ['development'], publisher: 'anthropics/skills', githubAuthor: 'anthropics' },
-    { id: 's2', key: 'github:anthropics/skills/artifacts-builder', name: 'artifacts-builder', description: 'Build interactive artifacts.', tags: ['development'], publisher: 'anthropics/skills', githubAuthor: 'anthropics' },
-    { id: 's3', key: 'skillhub:@example/ui-review', name: 'ui-review', description: 'Manage design tokens and themes.', tags: ['design'], publisher: '@example/ui-review' },
-    { id: 's4', key: 'skillhub:@example/table-insights', name: 'table-insights', description: 'Market data terminal.', tags: ['research'], publisher: '@example/table-insights' },
+    { id: 's5', updateSource: null, key: 'local:s5', name: 'weekly-log', description: 'Write a weekly summary from team notes.', tags: ['research'] },
+    { id: 's1', updateSource: 'GitHub', key: 'github:anthropics/skills/prompt-engineering', name: 'prompt-engineering', description: 'Structured prompts and templates.', tags: ['development'], publisher: 'anthropics/skills', githubAuthor: 'anthropics' },
+    { id: 's2', updateSource: 'skills.sh', key: 'github:anthropics/skills/artifacts-builder', name: 'artifacts-builder', description: 'Build interactive artifacts.', tags: ['development'], publisher: 'anthropics/skills', githubAuthor: 'anthropics' },
+    { id: 's3', updateSource: 'SkillHub', key: 'skillhub:@example/ui-review', name: 'ui-review', description: 'Manage design tokens and themes.', tags: ['design'], publisher: '@example/ui-review' },
+    { id: 's4', updateSource: 'SkillHub', key: 'skillhub:@example/table-insights', name: 'table-insights', description: 'Market data terminal.', tags: ['research'], publisher: '@example/table-insights' },
   ],
   presets: { codex: { design: ['s3'] }, opencode: {} },
   configuredAgents: [{ id: 'codex', name: 'Codex' }],
@@ -87,6 +88,8 @@ const market: MarketSkill[] = [
 ];
 
 const skillUpdates: SkillUpdate[] = [
+  { id: 's1', status: 'available', current: 'bf50323', latest: '51eeb61' },
+  { id: 's2', status: 'available', current: 'c174567', latest: '5228aba' },
   { id: 's3', status: 'available', current: '2.2.1', latest: '2.3.0' },
   { id: 's4', status: 'current', current: '1.0.0', latest: '1.0.0' },
 ];

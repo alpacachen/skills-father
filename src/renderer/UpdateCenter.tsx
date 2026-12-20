@@ -1,6 +1,7 @@
-import { ArrowDownToLine, ChevronRight, GitFork, History, LockKeyhole, LockKeyholeOpen, RefreshCw, X } from 'lucide-react';
+import { ArrowDownToLine, ChevronRight, GitFork, Globe2, History, LockKeyhole, LockKeyholeOpen, Package, RefreshCw, Store, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { LibrarySkill, SkillUpdate, SkillUpdatePreview, UpdatePreference } from '../shared/types';
+import type { LibrarySkill, SkillUpdatePreview, UpdatePreference } from '../shared/types';
+import type { LibraryUpdates } from './libraryUpdates.mjs';
 import { errorMessage } from './notices';
 import { useLanguage } from './i18n';
 import { Problem, releaseVersion } from './review';
@@ -9,11 +10,14 @@ import { DiffView } from './DiffView';
 import type { LibraryDialog } from './ImportDialog';
 import type { Subscriptions } from './subscriptions';
 import { VersionDialog } from './Versions';
+import { SkillSymbol } from './SkillSymbol';
 
 type Props = LibraryDialog & {
-  updates: SkillUpdate[];
+  updates: LibraryUpdates;
   checking: boolean;
+  checkError: string;
   initial?: string;
+  preview?: boolean;
   subscriptions: Subscriptions;
   onCheck(): Promise<void>;
   onReviewed(id: string): void;
@@ -24,6 +28,19 @@ const statusNames = {
   available: 'Update available', current: 'Up to date', unavailable: 'Check failed',
   locked: 'Version locked', ignored: 'Version ignored',
 } as const;
+
+function UpdateSource({ skill }: { skill: LibrarySkill }) {
+  const { t } = useLanguage();
+  const source = skill.updateSource;
+  if (!source) return null;
+  const Icon = source === 'skills.sh' ? Store : source === 'SkillHub' ? Package : source === 'GitHub' ? GitFork : Globe2;
+  return (
+    <span className="update-source" title={skill.sourceUrl ?? source}>
+      <Icon size={14} aria-hidden="true" />
+      <span className="sr-only">{t('Source')} </span><span>{source}</span>
+    </span>
+  );
+}
 
 function Repositories({ subscriptions, onImport, state }: Props) {
   const { t } = useLanguage();
@@ -134,6 +151,7 @@ function Batch({ skills, onSaved, onReviewed, close, back }: Props & { skills: L
                   <input type="checkbox" disabled={busy || !available} checked={selected.includes(skill.id)}
                     onChange={(event) => setSelected(event.target.checked ? [...selected, skill.id] : selected.filter((id) => id !== skill.id))} />
                   <strong>{skill.name}</strong>
+                  <UpdateSource skill={skill} />
                   {available && <span className="review-caption">{[available.current, available.latest].filter(Boolean).join(' → ')}</span>}
                 </label>
                 {available && !available.previewTooLarge && <Button variant="ghost" size="sm" aria-expanded={expanded === skill.id}
@@ -165,21 +183,22 @@ function Batch({ skills, onSaved, onReviewed, close, back }: Props & { skills: L
 }
 
 export function UpdateCenter(props: Props) {
-  const { state, initial, checking, onSaved, close, updates, subscriptions } = props;
+  const { initial, checking, checkError, onSaved, close, updates, subscriptions } = props;
   const { t } = useLanguage();
-  const lookup = new Map(updates.map((update) => [update.id, update]));
-  const all = state.skills.filter((skill) => !skill.key.startsWith('local:'));
-  const available = all.filter((skill) => !skill.locked && lookup.get(skill.id)?.status === 'available');
+  const { byId, tracked, available } = updates;
+  const rows = initial ? tracked.filter((skill) => skill.id === initial) : available;
+  const canSelect = !initial && available.length > 1;
   const [tab, setTab] = useState<'updates' | 'repositories'>('updates');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [history, setHistory] = useState<LibrarySkill>();
-  const [selected, setSelected] = useState(() => available.filter(({ id }) => id === initial).map(({ id }) => id));
-  const [batch, setBatch] = useState<LibrarySkill[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batch, setBatch] = useState<LibrarySkill[]>(() =>
+    props.preview ? available.filter((skill) => skill.id === initial) : []);
   const chosen = available.filter(({ id }) => selected.includes(id));
   const showAll = chosen.length === available.length;
-  const rank = (skill: LibrarySkill) => skill.id === initial ? -1 : lookup.get(skill.id)?.status === 'available' ? 0 : 1;
   const loading = checking || subscriptions.checking;
+  const Item = canSelect ? 'label' : 'div';
 
   async function setPolicy(skill: LibrarySkill, action: UpdatePreference) {
     setBusy(true);
@@ -192,17 +211,17 @@ export function UpdateCenter(props: Props) {
     finally { setBusy(false); }
   }
 
-  if (batch.length) return <Batch {...props} skills={batch} back={() => setBatch([])} />;
+  if (batch.length) return <Batch {...props} skills={batch} back={props.preview ? close : () => setBatch([])} />;
 
   return (
     <Dialog open size="lg" onOpenChange={() => { if (!busy) close(); }}>
-      <DialogHeader title={t('Update center')} actions={(
+      <DialogHeader title={t(initial ? 'Update preferences' : 'Update center')} actions={(
         <Button size="sm" disabled={busy || loading} onClick={() => { void props.onCheck(); void subscriptions.check(); }}>
           <RefreshCw size={13} className={loading ? 'spin' : ''} />{t(loading ? 'Checking…' : 'Check for updates')}
         </Button>
       )} />
       <DialogBody className="review-body">
-        <div className="review-toolbar">
+        {!initial && <div className="review-toolbar">
           <div className="sort-options">
             <button type="button" aria-pressed={tab === 'updates'} onClick={() => setTab('updates')}>
               {t('Updates')} · {available.length}
@@ -211,49 +230,58 @@ export function UpdateCenter(props: Props) {
               {t('Following')}{!!subscriptions.unread && <span className="nav-badge">{subscriptions.unread}</span>}
             </button>
           </div>
-          {!!available.length && tab === 'updates' && <label className="review-check">
+          {canSelect && tab === 'updates' && <label className="review-check">
             <input type="checkbox" checked={showAll} disabled={busy || checking}
               onChange={() => setSelected(showAll ? [] : available.map((item) => item.id))} />
             {t('Select all updates')}
           </label>}
-        </div>
+        </div>}
         <Problem message={error} />
-        {tab === 'repositories' ? <Repositories {...props} /> : !all.length ? (
-          <p className="review-caption">{t('Connect a source to track updates for a local skill.')}</p>
+        {tab === 'updates' && <Problem message={checkError} />}
+        {tab === 'updates' && !initial && !checking && !checkError && updates.failed > 0 && (
+          <p className="review-caption" role="status">{t('Couldn’t check updates for {count} skills', { count: updates.failed })}</p>
+        )}
+        {tab === 'repositories' ? <Repositories {...props} /> : !rows.length ? (
+          !checkError && (checking || !updates.failed) && <p className="review-caption" role="status">
+            {t(!tracked.length ? 'Connect a source to track updates for a local skill.'
+              : checking ? 'Checking…' : updates.pending ? 'Not checked' : 'No updates available.')}
+          </p>
         ) : (
           <ul className="review-list">
-            {all.sort((a, b) => rank(a) - rank(b)).map((skill) => {
-              const update = lookup.get(skill.id);
+            {rows.map((skill) => {
+              const update = byId.get(skill.id);
               const status = skill.locked ? 'locked' : update?.status;
               const lockLabel = t(skill.locked ? 'Unlock version' : 'Lock current version');
               return (
-                <li key={skill.id} className="review-row" data-selected={chosen.includes(skill)}>
-                  <label className="review-check review-main">
-                    <input type="checkbox" aria-label={skill.name} disabled={busy || checking || status !== 'available'}
+                <li key={skill.id} className="review-row update-row" data-selected={canSelect && chosen.includes(skill)}>
+                  <Item className="review-check review-main">
+                    {canSelect && <input type="checkbox" aria-label={skill.name} disabled={busy || checking}
                       checked={chosen.includes(skill)} onChange={(event) => setSelected(event.target.checked
-                        ? [...selected, skill.id] : selected.filter((id) => id !== skill.id))} />
+                        ? [...selected, skill.id] : selected.filter((id) => id !== skill.id))} />}
+                    <SkillSymbol name={skill.name} />
                     <span className="review-main">
                       <strong>{skill.name}</strong>
                       <span className="review-line">
-                        <span data-status={status}>{status ? t(statusNames[status]) : t(checking ? 'Checking…' : 'Not checked')}</span>
+                        {initial && <span data-status={status}>{status ? t(statusNames[status]) : t(checking ? 'Checking…' : 'Not checked')}</span>}
                         {[update?.current, status !== 'current' && update?.latest].filter(Boolean).join(' → ')}
                       </span>
                     </span>
-                  </label>
+                  </Item>
+                  <UpdateSource skill={skill} />
                   <div className="review-tools">
                     {status === 'available' && <>
-                      <Button size="sm" disabled={busy || checking} variant="ghost"
-                        onClick={() => void setPolicy(skill, 'ignore')}>{t('Ignore version')}</Button>
-                      <Button size="sm" disabled={busy || checking} onClick={() => setBatch([skill])}>{t('Compare')}</Button>
+                      {initial && <Button size="sm" disabled={busy || checking} variant="ghost"
+                        onClick={() => void setPolicy(skill, 'ignore')}>{t('Ignore version')}</Button>}
+                      <Button size="sm" disabled={busy || checking} onClick={() => setBatch([skill])}>{t('View update')}</Button>
                     </>}
                     {status === 'ignored' && <Button size="sm" disabled={busy || checking}
                       onClick={() => void setPolicy(skill, 'unignore')}>{t('Stop ignoring')}</Button>}
-                    <Button size="sm" variant="ghost" iconOnly title={lockLabel} aria-label={lockLabel} disabled={busy || checking}
+                    {initial && <Button size="sm" variant="ghost" iconOnly title={lockLabel} aria-label={lockLabel} disabled={busy || checking}
                       onClick={() => void setPolicy(skill, skill.locked ? 'unlock' : 'lock')}>
                       {skill.locked ? <LockKeyhole size={14} /> : <LockKeyholeOpen size={14} />}
-                    </Button>
-                    <Button size="sm" variant="ghost" iconOnly title={t('Version history')} aria-label={t('Version history')}
-                      onClick={() => setHistory(skill)}><History size={15} /></Button>
+                    </Button>}
+                    {initial && <Button size="sm" variant="ghost" iconOnly title={t('Version history')} aria-label={t('Version history')}
+                      onClick={() => setHistory(skill)}><History size={15} /></Button>}
                   </div>
                   {update?.error && <Problem message={update.error} />}
                 </li>
@@ -262,7 +290,7 @@ export function UpdateCenter(props: Props) {
           </ul>
         )}
       </DialogBody>
-      {tab === 'updates' && !!available.length && (
+      {tab === 'updates' && canSelect && (
         <DialogFooter>
           <Button variant="primary" disabled={!chosen.length || busy || checking} onClick={() => setBatch(chosen)}>
             {t('Review selected ({count})', { count: chosen.length })}

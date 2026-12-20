@@ -29,7 +29,8 @@ function portableState(state, fail = () => { throw new Error('Invalid Skills Fat
       || typeof skill?.key !== 'string' || !skill.key || sourceKeys.has(skill.key) || typeof skill.description !== 'string'
       || !Array.isArray(skill.tags) || !skill.tags.length
       || skill.tags.some((tag) => !tagIds.has(tag) && !subscribed.get(tag)?.includes(skill.id))) fail();
-    if (skill.locked !== undefined && typeof skill.locked !== 'boolean'
+    if (skill.marketplace !== undefined && skill.marketplace !== 'skills-sh'
+      || skill.locked !== undefined && typeof skill.locked !== 'boolean'
       || skill.ignored !== undefined && (typeof skill.ignored !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(skill.ignored))) fail();
     const origin = skill.origin;
     if (origin !== undefined && (!origin || typeof origin !== 'object' || Array.isArray(origin)
@@ -55,7 +56,7 @@ function portableState(state, fail = () => { throw new Error('Invalid Skills Fat
       }
     }
   }
-  return { tags, skills: skills.map(({ localSource, sourceHint, ...skill }) => skill), presets, ...fields };
+  return { tags, skills: skills.map(({ localSource, sourceHint, updateSource, ...skill }) => skill), presets, ...fields };
 }
 
 module.exports = { portableState };

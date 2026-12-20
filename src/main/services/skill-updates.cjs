@@ -4,10 +4,22 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const semver = require('semver');
 const { GitHubRateLimitError } = require('./github-public.cjs');
-const { repositoryTree, websiteFromKey } = require('./skill-download.cjs');
+const { canonical, repository, repositoryTree, slug, websiteFromKey } = require('./skill-download.cjs');
 const { ownerKey, resolveHubRow } = require('./skillhub.cjs');
 const { websitePackage } = require('./site-skills.cjs');
 const { gitSha, ignored, validRef, installSource, preferredGitHubSkillFolder, safePath, sourceKey } = require('./skill-package.cjs');
+
+// A hint, a publisher URL or a sync receipt alone cannot establish an update source.
+// Only market installs record skills.sh. Older entries fall back to the actual host.
+function updateSource({ key, marketplace, localSource }) {
+  if (localSource || typeof key !== 'string') return null;
+  if (key.startsWith('skillhub:')) return canonical.test(key.slice(9)) ? 'SkillHub' : null;
+  const site = websiteFromKey(key);
+  if (site) return marketplace === 'skills-sh' ? 'skills.sh' : site.host;
+  const github = /^github:([^/]+\/[^/]+)\/([^/]+)$/.exec(key);
+  if (!github || !repository.test(github[1]) || !slug.test(github[2])) return null;
+  return marketplace === 'skills-sh' ? 'skills.sh' : 'GitHub';
+}
 
 function createUpstreamLookup(request = fetch, { background = false } = {}) {
   const requests = new Map();
@@ -161,4 +173,4 @@ function compareSkillFiles(before, after) {
   }));
 }
 
-module.exports = { createUpstreamLookup, readSkillFiles, compareSkillFiles, skillFileHash, skillDigest };
+module.exports = { createUpstreamLookup, updateSource, readSkillFiles, compareSkillFiles, skillFileHash, skillDigest };

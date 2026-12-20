@@ -49,8 +49,9 @@ function navigateActions(event: KeyboardEvent<HTMLDivElement>, trigger: HTMLButt
   items[index].focus();
 }
 
-export function SkillCard({ name, description, note, presentation, loadContent, unavailableMessage, listingUrl, reveal, trash, trashLink, manage, more = [], action, children }: {
+export function SkillCard({ name, subtitle, description, note, presentation, loadContent, unavailableMessage, listingUrl, reveal, trash, trashLink, manage, more = [], action, children }: {
   name: string;
+  subtitle?: ReactNode;
   description?: string;
   note?: SkillNote;
   presentation: SkillPresentation;
@@ -74,6 +75,7 @@ export function SkillCard({ name, description, note, presentation, loadContent, 
   const [failedAvatar, setFailedAvatar] = useState<string>();
   const [loadedAvatar, setLoadedAvatar] = useState<string>();
   const menuId = useId();
+  const subtitleId = useId();
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const { publisher, githubAuthor, iconUrl, sourceUrl } = presentation;
@@ -119,12 +121,16 @@ export function SkillCard({ name, description, note, presentation, loadContent, 
           className="skill-card__hit"
           title={note?.text || name}
           aria-label={t('View details for {name}', { name })}
+          aria-describedby={subtitle ? subtitleId : undefined}
           onClick={() => setOpen(true)}
         />
         <div className="skill-card__main">
           <div className="skill-card__top">
             <SkillSymbol name={name} />
-            <span className="skill-name" title={name}>{name}</span>
+            <span className="skill-heading">
+              <span className="skill-name" title={name}>{name}</span>
+              {subtitle && <span id={subtitleId} className="skill-subtitle">{subtitle}</span>}
+            </span>
             <div className="skill-controls">
               {action}
               {actions.length > 0 && (

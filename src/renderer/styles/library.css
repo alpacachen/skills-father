@@ -1,3 +1,31 @@
+/* Library updates */
+.page-actions .updates-button.btn {
+  background: var(--text);
+  color: var(--surface);
+  border-color: transparent;
+}
+
+.page-actions .updates-button.btn:hover:not(:disabled) {
+  background: var(--text-soft);
+}
+
+.updates-button .attention-dot {
+  background: var(--amber);
+}
+
+@container (width >= 805px) {
+  [aria-labelledby="library-title"] .page-actions .updates-button .action-label {
+    display: inline;
+  }
+}
+
+@container (width < 805px) {
+  .updates-button .nav-badge,
+  .updates-button .attention-dot {
+    display: none;
+  }
+}
+
 /* Preset management */
 .tag-list {
   margin: 0;

@@ -28,6 +28,10 @@ Each import scan lasts up to 30 minutes. Up to four scans can be held at once. U
 
 ## Track the right source
 
+Library cards use the same update source as the background checker. **Local** means there is no supported upstream, even if a file originally came from another manager. **Third-party** means the library can check a bound provider. A failed check, a version lock or a local edit leaves that classification intact. Only available updates appear in **Update center**. Open **More → Update preferences** on a third-party card to manage a locked or ignored version.
+
+Skills Father records skills.sh for new installs from that marketplace. Older entries fall back to GitHub or their website host. SkillHub entries retain their publisher identity even when their homepage points to GitHub. Direct GitHub imports and manually connected repositories show GitHub. Neither a suggested URL nor private sync storage determines the label.
+
 **Connect source** opens a public GitHub repository and compares the selected upstream folder with the local skill. Suggestions can come from Git, an installation lockfile or the local Skills Manager database. They need confirmation. The manifest name must match. Connecting updates source metadata and preserves the current files, ID, preset and links. A different upstream version can then be reviewed in **Update center**.
 
 A lock excludes a skill from update checks until unlocked. Ignoring a release suppresses only that release. Review changes to scripts as well as Markdown. For long lists, search by path and expand a file to read its diff. Binary, sensitive, large and truncated comparisons have explicit states.

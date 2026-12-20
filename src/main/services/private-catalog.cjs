@@ -39,12 +39,12 @@ function pinnedSource({ key, origin }) {
 }
 
 function lock(skill, executables) {
-  const { id, name, key, tags, locked, ignored } = skill;
+  const { id, name, key, marketplace, tags, locked, ignored } = skill;
   const { folder, ref, explicit, revision, tree, version, digest } = skill.origin;
   const origin = { folder, ref, explicit, revision, tree, version, digest };
   const iconUrl = normalizeSkillHubIcon(skill.iconUrl);
   const upstreamUrl = normalizeUpstreamUrl(skill.upstreamUrl);
-  return { storage: 'reference', id, name, key, origin, tags, locked, ignored,
+  return { storage: 'reference', id, name, key, marketplace, origin, tags, locked, ignored,
     ...(iconUrl && { iconUrl }), ...(upstreamUrl && { upstreamUrl }),
     ...(executables.length && { executables }) };
 }

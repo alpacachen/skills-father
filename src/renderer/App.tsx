@@ -10,6 +10,7 @@ import { useLanguage } from './i18n';
 import { platform } from './platform';
 import { Settings } from './Settings';
 import { LibraryPanel } from './LibraryPanel';
+import { libraryUpdates, trackingKey } from './libraryUpdates.mjs';
 import { useSkillNotes } from './SkillNote';
 import { errorMessage } from './notices';
 import { useSubscriptions } from './subscriptions';
@@ -45,11 +46,11 @@ export function App() {
   const [skillUpdates, setSkillUpdates] = useState<SkillUpdate[]>([]);
   const [checkingSkills, setCheckingSkills] = useState(false);
   const [skillCheckError, setSkillCheckError] = useState('');
-  // A restore may update a skill in place while keeping its ID.
-  const installedVersions = library?.skills.filter(({ key }) => !key.startsWith('local:'))
-    .map(({ id, key, origin, locked, ignored }) => JSON.stringify([id, key, origin, locked, ignored])).join(',') || '';
+  const updates = useMemo(() => libraryUpdates(library?.skills ?? [], skillUpdates), [library, skillUpdates]);
+  const installedVersions = updates.tracked.map(trackingKey).join(',');
+  const trackedVersions = useRef(new Map<string, string>());
   const updateRequest = useRef(0);
-  const availableUpdates = skillUpdates.filter((update) => update.status === 'available').length;
+  const availableUpdates = updates.available.length;
   const content = useRef<HTMLElement>(null);
   const agents = useMemo(() => agentList(detected, library), [detected, library]);
   const agent = agents.find(({ id }) => id === selected) ?? agents[0];
@@ -108,8 +109,10 @@ export function App() {
   }, [scan]);
 
   const librarySaved = useCallback((state: Library) => {
-    const installedIds = new Set(state.skills.map(({ id }) => id));
-    setSkillUpdates((updates) => updates.filter(({ id }) => installedIds.has(id)));
+    const previous = trackedVersions.current;
+    const next = new Map(state.skills.filter((skill) => skill.updateSource).map((skill) => [skill.id, trackingKey(skill)]));
+    trackedVersions.current = next;
+    setSkillUpdates((results) => results.filter(({ id }) => next.has(id) && previous.get(id) === next.get(id)));
     setLibrary(state);
     setLibraryFailed(false);
     setRevision((value) => value + 1);
@@ -264,7 +267,7 @@ export function App() {
             )}
             <MarketPanel active={page === 'market'} source={source} library={library} onSaved={saveChanges} />
             {page === 'library' && (library
-              ? <LibraryPanel agents={agents} state={library} noteFor={noteFor} onSaved={saveChanges} updates={skillUpdates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
+              ? <LibraryPanel agents={agents} state={library} noteFor={noteFor} onSaved={saveChanges} updates={updates} checking={checkingSkills} checkError={skillCheckError} onCheck={() => checkSkillUpdates()} subscriptions={subscriptions}
                 sharing={<SharePresets library={library} status={syncStatus} onSync={() => setPage('sync')} onStatus={setSyncStatus} />}
                 onAgent={(id) => { setSelected(id); setPage('agent'); }}
                 onReviewed={reviewUpdate} onBrowse={() => setPage('market')} />

@@ -11,7 +11,7 @@ const { createDeployments, verifyUsage, updateMembers, setPreset, getStat, physi
 const { allowsFlatSkills, configuredAgents, deploymentRoot, diskRoots, sharedSkillRoots } = require('./agents.cjs');
 const { namedPath, legacyPath, migrateLayout } = require('./library-layout.cjs');
 const { readJson, writeJson } = require('./json-store.cjs');
-const { createUpstreamLookup, readSkillFiles } = require('./skill-updates.cjs');
+const { createUpstreamLookup, readSkillFiles, updateSource } = require('./skill-updates.cjs');
 
 const presetTags = [
   ['development', 'Development'], ['review', 'Code review'], ['design', 'Design'],
@@ -96,7 +96,7 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
   /** @returns {import('../../shared/types').Library} */
   function publicState(state) {
     const skills = state.skills.map(({ iconUrl, ...skill }) => ({
-      ...skill, ...skillPresentation(skill.key, skill.upstreamUrl, iconUrl),
+      ...skill, ...skillPresentation(skill.key, skill.upstreamUrl, iconUrl), updateSource: updateSource(skill),
     }));
     const deployed = Object.fromEntries(Object.entries(state.links).map(([agent, entries]) => {
       const destination = deploymentRoot(agent, context);
@@ -571,7 +571,9 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
       const key = sourceKey(source);
       const upstreamUrl = source.provider === 'skillhub' && normalizeUpstreamUrl(source.upstreamUrl);
       const iconUrl = source.provider === 'skillhub' && normalizeSkillHubIcon(source.iconUrl);
-      return storeSkill({ key, ...(upstreamUrl && { upstreamUrl }), ...(iconUrl && { iconUrl }) }, tag,
+      // Direct repository imports, subscriptions and source links use separate paths.
+      const market = source.provider === 'skillhub' ? {} : { marketplace: 'skills-sh' };
+      return storeSkill({ key, ...market, ...(upstreamUrl && { upstreamUrl }), ...(iconUrl && { iconUrl }) }, tag,
         (directory) => fetchSkill(source, directory));
     }),
     importLocal: (agent, file, tag, selected, installedAgents = []) => serialize(async () => {

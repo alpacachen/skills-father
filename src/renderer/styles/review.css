@@ -171,6 +171,43 @@
   color: var(--accent-text);
 }
 
+.update-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 165px;
+  font-size: var(--type-caption);
+  color: var(--text-muted);
+}
+
+.update-source svg {
+  flex: none;
+}
+
+.update-source > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-row .update-source {
+  width: 84px;
+}
+
+.update-row > .review-main {
+  flex-basis: 170px;
+}
+
+.update-row > div.review-main {
+  cursor: default;
+}
+
+.update-row .skill-symbol {
+  width: 34px;
+  height: 34px;
+}
+
 .review-row > .agent-mark {
   width: 22px;
   height: 22px;

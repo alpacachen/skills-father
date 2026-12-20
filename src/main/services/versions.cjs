@@ -274,6 +274,7 @@ function createVersions(options) {
       delete origin.tree;
     }
     Object.assign(skill, { key: plan.key, origin });
+    delete skill.marketplace;
     delete skill.sourceHint;
     delete skill.ignored;
     delete skill.iconUrl;

@@ -1,6 +1,7 @@
-import { ArrowUpCircle, FolderSearch, Globe2, History, Link2, LockKeyhole, Search, Tag } from 'lucide-react';
+import { ArrowUpCircle, FolderSearch, Globe2, HardDrive, History, Link2, LockKeyhole, RefreshCw, Search, Tag } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { Agent, Library, LibrarySkill, SkillUpdate } from '../shared/types';
+import type { Agent, Library, LibrarySkill } from '../shared/types';
+import type { LibraryUpdates } from './libraryUpdates.mjs';
 import { useLanguage } from './i18n';
 import { SkillPage, SkillSearch, matchesSkill } from './SkillPage';
 import { TagDot } from './SkillSymbol';
@@ -17,13 +18,13 @@ import { localizeNotice } from './notices';
 import { deployableTags, presetMembers, subscribed } from './sharing.mjs';
 
 type Detail = { kind: 'source' | 'usage' | 'versions'; skill: LibrarySkill }
-  | { kind: 'updates'; id?: string }
+  | { kind: 'updates'; id?: string; preview?: boolean }
   | { kind: 'import'; repo?: string; folder?: string };
 
 export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checking, checkError, onCheck, onReviewed, onBrowse, onAgent, subscriptions, sharing }: {
   sharing: ReactNode;
   noteFor: NoteFor;
-  agents: Agent[]; state: Library; onSaved(state: Library): void; updates: SkillUpdate[]; checking: boolean; checkError: string;
+  agents: Agent[]; state: Library; onSaved(state: Library): void; updates: LibraryUpdates; checking: boolean; checkError: string;
   onCheck(): Promise<void>; onReviewed(id: string): void; onBrowse(): void; onAgent(id: string): void;
   subscriptions: Subscriptions;
 }) {
@@ -36,10 +37,8 @@ export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checkin
   const tags = deployableTags(state);
   const filter = tags.some((tag) => tag.id === selected) ? selected : '';
   const members = new Map(tags.map(({ id }) => [id, new Set(presetMembers(state, id))]));
-  const updatesBySkill = new Map(updates.map((update) => [update.id, update]));
-  const installedIds = new Set(state.skills.map(({ id }) => id));
-  const unavailable = updates.filter((update) => installedIds.has(update.id) && update.status === 'unavailable').length;
-  const available = updates.filter((update) => installedIds.has(update.id) && update.status === 'available').length;
+  const { byId: updatesBySkill, failed: unavailable } = updates;
+  const available = updates.available.length;
   const showUpdates = selected === 'updates' && available > 0;
   const skills = state.skills.filter((skill) => (!filter || members.get(filter)?.has(skill.id))
     && (!showUpdates || updatesBySkill.get(skill.id)?.status === 'available')
@@ -57,10 +56,11 @@ export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checkin
             onClick={() => setDetail({ kind: 'import' })}>
             <FolderSearch size={15} /><span className="action-label">{t('Organize')}</span>
           </Button>
-          <Button variant="secondary" title={t('Update center')} aria-label={t('Update center')}
+          <Button variant="secondary" className="updates-button" title={t('Update center')} aria-label={t('Update center')}
             onClick={() => setDetail({ kind: 'updates' })}>
             <ArrowUpCircle size={15} /><span className="action-label">{t('Update center')}</span>
-            {!!subscriptions.unread && <span className="nav-badge">{subscriptions.unread}</span>}
+            {available > 0 && <span className="nav-badge">{available}</span>}
+            {!!subscriptions.unread && <span className="attention-dot" title={t('Following')} />}
           </Button>
           <ManageTags state={state} onSaved={onSaved} />
           {sharing}
@@ -103,34 +103,39 @@ export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checkin
         <ul className="skill-grid" aria-label={t('Skills in library')}>
           {skills.map((skill) => {
             const tag = tags.find((entry) => entry.id === skill.tags[0]);
-            const tracked = subscribed(state, skill.id);
+            const inSubscription = subscribed(state, skill.id);
             const personal = state.tags.some((entry) => entry.id === skill.tags[0]);
             const update = updatesBySkill.get(skill.id);
             return (
               <SkillCard
                 key={skill.id}
                 name={skill.name}
+                subtitle={skill.updateSource ? (
+                  <><RefreshCw size={12} aria-hidden="true" className="tracking-icon" />{t('Third-party · Tracked')}</>
+                ) : (
+                  <><HardDrive size={12} aria-hidden="true" />{t('Local · Untracked')}</>
+                )}
                 note={noteFor(skill.id)}
                 description={skill.description}
                 presentation={skill}
                 more={[
-                  ...(tracked ? [] : [{ Icon: Link2, label: t('Connect source'), run: () => setDetail({ kind: 'source', skill }) }]),
+                  ...(inSubscription ? [] : [{ Icon: Link2, label: t('Connect source'), run: () => setDetail({ kind: 'source', skill }) }]),
                   { Icon: History, label: t('Version history'), run: () => setDetail({ kind: 'versions', skill }) },
-                  ...(!skill.key.startsWith('local:') ? [{
+                  ...(skill.updateSource ? [{
                     Icon: ArrowUpCircle, label: t('Update preferences'), run: () => setDetail({ kind: 'updates', id: skill.id }),
                   }] : []),
                 ]}
-                action={(update?.status === 'available' || skill.locked) && (
-                  <Button size="sm" variant="ghost" className="skill-update" iconOnly
+                action={skill.updateSource && (update?.status === 'available' || skill.locked) && (
+                  <Button size="sm" variant="ghost" className={skill.locked ? undefined : 'skill-update'} iconOnly
                     title={t(skill.locked ? 'Version locked' : 'View update for {name}', { name: skill.name })}
                     aria-label={t(skill.locked ? 'Version locked' : 'View update for {name}', { name: skill.name })}
-                    onClick={() => setDetail({ kind: 'updates', id: skill.id })}>
+                    onClick={() => setDetail({ kind: 'updates', id: skill.id, preview: !skill.locked })}>
                     {skill.locked ? <LockKeyhole size={14} /> : <ArrowUpCircle size={17} />}
                   </Button>
                 )}
                 loadContent={() => window.skillsFather.readLibrarySkill(skill.id)}
                 reveal={() => window.skillsFather.revealLibrarySkill(skill.id)}
-                trash={tracked ? undefined : async () => {
+                trash={inSubscription ? undefined : async () => {
                   const next = await window.skillsFather.trashLibrarySkill(skill.id, language);
                   if (next) onSaved(next);
                 }}
@@ -163,8 +168,8 @@ export function LibraryPanel({ agents, state, noteFor, onSaved, updates, checkin
       {detail?.kind === 'import' && <ImportDialog {...dialogs} source={detail.repo
         ? { kind: 'github', repo: detail.repo, folder: detail.folder }
         : { kind: 'organize' }} />}
-      {detail?.kind === 'updates' && <UpdateCenter {...dialogs} updates={updates} checking={checking} initial={detail.id}
-        onCheck={onCheck} onReviewed={onReviewed} subscriptions={subscriptions}
+      {detail?.kind === 'updates' && <UpdateCenter {...dialogs} updates={updates} checking={checking} checkError={checkError} initial={detail.id}
+        preview={detail.preview} onCheck={onCheck} onReviewed={onReviewed} subscriptions={subscriptions}
         onImport={(repo, folder) => setDetail({ kind: 'import', repo, folder })} />}
     </SkillPage>
   );

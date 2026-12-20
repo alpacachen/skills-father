@@ -1,7 +1,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { normalizeSkillHubIcon, normalizeUpstreamUrl, skillPresentation, sourceKey } = require('./skill-package.cjs');
-const { readSkillFiles } = require('./skill-updates.cjs');
+const { readSkillFiles, updateSource } = require('./skill-updates.cjs');
 
 const backgroundFreshness = 5 * 60 * 1000;
 const originKey = (skill) => JSON.stringify([skill.key, skill.origin, skill.locked, skill.ignored]);
@@ -26,7 +26,7 @@ function createUpdateCatalog({ root, serialize, read, save, makeLookup, fetchSki
   }
 
   function trackedSkills(state) {
-    return state.skills.filter(({ key }) => !key.startsWith('local:'));
+    return state.skills.filter((skill) => updateSource(skill) !== null);
   }
 
   // These two paths have already verified a live content hash during the install.
