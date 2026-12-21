@@ -140,8 +140,12 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
       }
       suspended.delete(agent);
       const desired = new Set(Object.values(next.presets[agent] || {}).flat());
+      // The portable preset can survive a lost machine index. Never infer
+      // ownership from a first-time selection or a staged installation.
+      const unrecorded = new Set(Object.values(before.presets[agent] || {}).flat()
+        .filter((id) => !previous[id] && !staged.has(id)));
       let blocked = false;
-      if (desired.size) {
+      if (desired.size || unrecorded.size) {
         roots ??= await resolveRoots(context, canonicalRoot);
         blocked = sharesRoot(roots, agent, await physicalRoot(path.resolve(destination)));
       }
@@ -153,13 +157,16 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
         if (previous[skill.id]) placements.set(skill.name, { skill, prior: previous[skill.id] });
       }
       for (const skill of next.skills) {
-        if (desired.has(skill.id)) placements.set(skill.name, { skill, prior: placements.get(skill.name)?.prior });
+        const recover = !blocked && unrecorded.has(skill.id);
+        if (desired.has(skill.id) || (recover && options.disabling && focus.has(skill.id))) {
+          placements.set(skill.name, { skill, prior: placements.get(skill.name)?.prior, recover });
+        }
       }
-      for (const { skill, prior: previousPath } of placements.values()) {
+      for (const { skill, prior: previousPath, recover } of placements.values()) {
         const target = skillPath(skill);
         let prior = previousPath;
         const wanted = desired.has(skill.id);
-        const file = wanted ? path.join(destination, skill.name) : prior;
+        const file = wanted || !prior ? path.join(destination, skill.name) : prior;
         const report = (action, location = file, reason) => rows.push(describe(agent, skill, action, location, reason ? { reason } : {}));
         if (blocked && wanted) {
           report('blocked', file, 'This agent’s skill folder points to a shared directory. Presets cannot be applied independently.');
@@ -177,14 +184,19 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
           const physical = path.join(await physicalRoot(path.dirname(file)), path.basename(file));
           if (replacing.has(physical)) stat = null;
         }
-        if (!prior && wanted && skill.localSource && await originalPlacement(agent, file, stat, skill.localSource)) {
+        if (!prior && skill.localSource && await originalPlacement(agent, file, stat, skill.localSource)) {
           if (focus.has(skill.id)) report('original');
           continue;
         }
-        if (stat && (!prior || !(await ownsLink(file, target, stat)))) {
-          if (wanted) report('blocked', file, `A file already exists at ${file}. Move it before applying this preset.`);
-          else report('unmanaged');
-          continue;
+        if (stat) {
+          // Recovery requires the exact absolute link the app would create.
+          const owned = prior ? await ownsLink(file, target, stat)
+            : recover && await ownsLink(file, target, stat, { directOnly: true }) && (wanted || await hasManifest(target));
+          if (!owned) {
+            if (wanted) report('blocked', file, `A file already exists at ${file}. Move it before applying this preset.`);
+            else report('unmanaged');
+            continue;
+          }
         }
         if (wanted) {
           if (!staged.has(skill.id) && !(await hasManifest(target))) {
@@ -194,7 +206,7 @@ function createDeployments({ context, canonicalRoot, skillPath, ownsLink, hasMan
           if (!stat) {
             operations.push({ file, target, create: true });
             report('add');
-          } else if (focus.has(skill.id)) report('keep');
+          } else if (recover || focus.has(skill.id)) report('keep');
           updated[skill.id] = file;
         } else if (stat) {
           operations.push({ file, target, create: false });

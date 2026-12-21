@@ -1,8 +1,149 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const path = require('node:path');
 const test = require('node:test');
 const { verifyUsage } = require('../src/main/services/deployment.cjs');
 const { workspace, writeSkill } = require('./helpers/workspace.cjs');
+
+async function forgetLinks(root) {
+  const index = path.join(root, 'library.json');
+  const saved = JSON.parse(await fs.readFile(index, 'utf8'));
+  await fs.writeFile(index, JSON.stringify({ ...saved, links: {} }));
+}
+
+test('Given a pending preset When reapplying it Then preview keeps the links and toggles control only that preset', async (t) => {
+  const { library, install, place, root } = await workspace(t);
+  await install('palette', 'design');
+  await install('lint', 'review');
+  await library.applyPreset('codex', 'design', true);
+  await library.applyPreset('codex', 'review', true);
+  const link = place('codex', 'palette');
+  const original = await fs.lstat(link);
+  await forgetLinks(root);
+
+  const change = { kind: 'preset', agent: 'codex', tag: 'design', enabled: true };
+  const preview = await library.previewChange(change, ['codex']);
+  assert.equal(preview.blocked, false);
+  assert.deepEqual(preview.changes.map(({ skill, action }) => [skill, action]), [['palette', 'keep'], ['lint', 'keep']]);
+  assert.deepEqual((await library.list()).deployed, {});
+  await library.commitChange(change, ['codex'], preview.stamp);
+  assert.equal((await fs.lstat(link)).ino, original.ino);
+  assert.equal((await library.appliedSkills('codex')).length, 2);
+
+  await library.applyPreset('codex', 'design', false);
+  await assert.rejects(fs.lstat(link), { code: 'ENOENT' });
+  await fs.access(path.join(library.directory, 'palette', 'SKILL.md'));
+  await fs.access(place('codex', 'lint', 'SKILL.md'));
+  await library.applyPreset('codex', 'design', true);
+  assert.equal(await fs.realpath(link), await fs.realpath(path.join(library.directory, 'palette')));
+});
+
+test('Given lost registrations When disabling a preset first Then remove only its verified links and retain the others', async (t) => {
+  const { library, install, place, root } = await workspace(t);
+  await install('palette', 'design');
+  await install('brush', 'design');
+  await install('lint', 'review');
+  await library.applyPreset('codex', 'design', true);
+  await library.applyPreset('codex', 'review', true);
+  await forgetLinks(root);
+  await fs.unlink(place('codex', 'brush'));
+  const personal = await writeSkill(place('codex', 'brush'), 'brush', 'Keep me');
+
+  const change = { kind: 'preset', agent: 'codex', tag: 'design', enabled: false };
+  const preview = await library.previewChange(change, ['codex']);
+  assert.equal(preview.blocked, false);
+  assert.deepEqual(preview.changes.filter((row) => row.action === 'remove').map((row) => row.skill), ['palette']);
+  await fs.access(place('codex', 'palette', 'SKILL.md'));
+  await library.commitChange(change, ['codex'], preview.stamp);
+  await assert.rejects(fs.lstat(place('codex', 'palette')), { code: 'ENOENT' });
+  await fs.access(path.join(library.directory, 'palette', 'SKILL.md'));
+  assert.match(await fs.readFile(personal, 'utf8'), /Keep me/);
+  assert.deepEqual((await library.appliedSkills('codex')).map((skill) => skill.name), ['lint']);
+});
+
+test('Given a pending preset When a link is replaced after preview Then reject the whole repair and preserve the replacement', async (t) => {
+  const { library, install, place, root, tmp } = await workspace(t);
+  await install('palette', 'design');
+  await install('brush', 'design');
+  await library.applyPreset('codex', 'design', true);
+  await forgetLinks(root);
+  const change = { kind: 'preset', agent: 'codex', tag: 'design', enabled: true };
+  const preview = await library.previewChange(change, ['codex']);
+  assert.equal(preview.blocked, false);
+  const link = place('codex', 'brush');
+  const other = path.join(tmp, 'personal');
+  await writeSkill(other, 'brush', 'Personal work');
+  await fs.unlink(link);
+  await fs.symlink(other, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(library.commitChange(change, ['codex'], preview.stamp), /Review the impact again/);
+  const retry = await library.previewChange(change, ['codex']);
+  assert.deepEqual(retry.changes.map(({ action }) => action), ['keep', 'blocked']);
+  await assert.rejects(library.commitChange(change, ['codex'], retry.stamp), /already exists/);
+  assert.deepEqual((await library.list()).deployed, {});
+  assert.equal(await fs.realpath(link), await fs.realpath(other));
+  assert.match(await fs.readFile(path.join(link, 'SKILL.md'), 'utf8'), /Personal work/);
+});
+
+test('Given a pending preset When paths contain files, aliases or incomplete skills Then none become managed links', async (t) => {
+  const { library, install, place, root, tmp } = await workspace(t);
+  const names = ['file', 'directory', 'alias', 'dangling', 'incomplete'];
+  if (process.platform !== 'win32') names.push('relative');
+  for (const name of names) await install(name, 'review');
+  await library.applyPreset('codex', 'review', true);
+  await forgetLinks(root);
+  const file = (name) => place('codex', name);
+  const target = (name) => path.join(library.directory, name);
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  for (const name of names) {
+    if (name !== 'incomplete') await fs.unlink(file(name));
+  }
+  await fs.writeFile(file('file'), 'Private');
+  await writeSkill(file('directory'), 'directory', 'Private');
+  const alias = path.join(tmp, 'alias');
+  await fs.symlink(target('alias'), alias, type);
+  await fs.symlink(alias, file('alias'), type);
+  await fs.symlink(path.join(tmp, 'missing'), file('dangling'), type);
+  await fs.unlink(path.join(target('incomplete'), 'SKILL.md'));
+  if (process.platform !== 'win32') {
+    await fs.symlink(path.relative(place('codex'), target('relative')), file('relative'), type);
+  }
+
+  const change = { kind: 'preset', agent: 'codex', tag: 'review', enabled: true };
+  const preview = await library.previewChange(change, ['codex']);
+  assert.deepEqual(preview.changes.filter(({ action }) => action === 'blocked').map((row) => row.skill), names);
+  await assert.rejects(library.commitChange(change, ['codex'], preview.stamp), /already exists/);
+  assert.deepEqual((await library.list()).deployed, {});
+  await library.applyPreset('codex', 'review', false);
+  for (const name of names) await fs.lstat(file(name));
+  assert.equal(await fs.readFile(file('file'), 'utf8'), 'Private');
+  assert.match(await fs.readFile(place('codex', 'directory', 'SKILL.md'), 'utf8'), /Private/);
+});
+
+test('Given a missing registration in a shared folder When disabling the last preset Then keep the shared link', async (t) => {
+  const { library, install, home, place, root } = await workspace(t);
+  await install('palette', 'design');
+  await library.applyPreset('codex', 'design', true);
+  await forgetLinks(root);
+  const shared = path.join(home, '.agents', 'skills');
+  await fs.mkdir(path.dirname(shared), { recursive: true });
+  await fs.rename(place('codex'), shared);
+  await fs.symlink(shared, place('codex'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(library.applyPreset('codex', 'design', true), /shared directory/);
+  await library.applyPreset('codex', 'design', false);
+  await fs.access(path.join(shared, 'palette', 'SKILL.md'));
+});
+
+test('Given a manual direct link When enabling a new preset Then leave it outside the library ownership records', async (t) => {
+  const { library, install, place } = await workspace(t);
+  await install('palette', 'design');
+  await fs.mkdir(place('codex'), { recursive: true });
+  const link = place('codex', 'palette');
+  const folder = path.join(library.directory, 'palette');
+  await fs.symlink(folder, link, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(library.applyPreset('codex', 'design', true), /already exists/);
+  assert.deepEqual((await library.list()).deployed, {});
+  assert.equal(await fs.realpath(link), await fs.realpath(folder));
+});
 
 test('a retag preview predicts affected and indirect agents without writing links', async (t) => {
   const { library, place, install } = await workspace(t);

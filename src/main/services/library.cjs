@@ -126,12 +126,14 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
     return name;
   }
 
-  async function ownsLink(file, target, stat) {
+  async function ownsLink(file, target, stat, { directOnly = false } = {}) {
     if (!stat?.isSymbolicLink()) return false;
-    const destination = path.resolve(path.dirname(file), await fs.readlink(file));
+    const raw = await fs.readlink(file);
     const comparePath = context.platform === 'win32'
       ? (value) => path.toNamespacedPath(value).toLowerCase()
       : (value) => value;
+    if (directOnly) return path.isAbsolute(raw) && comparePath(raw) === comparePath(target);
+    const destination = path.resolve(path.dirname(file), raw);
     if (comparePath(destination) === comparePath(target)) return true;
     const [resolved, expected] = await Promise.all([fs.realpath(destination), fs.realpath(target)]).catch(() => []);
     return !!resolved && comparePath(resolved) === comparePath(expected);
@@ -429,7 +431,8 @@ function createLibrary(root, { context = machineContext(), detectedAgents, reque
       affected.add(agent);
       for (const id of (next.presets[agent]?.[tag] || before.presets[agent]?.[tag] || [])) focus.add(id);
     } else throw new Error('Select at least one skill.');
-    const plan = await deployments.plan(before, next, affected, { focus, detected });
+    const disabling = change.kind === 'preset' && !change.enabled;
+    const plan = await deployments.plan(before, next, affected, { focus, detected, disabling });
     return { before, next, plan };
   }
 

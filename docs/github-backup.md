@@ -106,6 +106,8 @@ Only detected agents receive new links. For previously deployed agents, the loca
 
 ## Conflicts and recovery
 
+The local link index can be lost while agent links survive. When restoring or reapplying an enabled preset, Skills Father can register an existing link in place. The agent must have a private skill directory. The link at the expected name must point directly to the absolute library folder, which must contain a regular `SKILL.md`. A first-time local selection cannot claim an existing link. If the user disables a preset before reapplying it, the same checks protect unrelated files and links. The preview shows which links will be removed.
+
 A conflicting edit to the same file, including the metadata file, pauses before the worktree changes. When one device changes a reference or removes a skill while another edits the folder, the review groups the affected files with the catalog. The catalog decision selects one complete installation. Compare each conflict, export a copy outside the worktree if needed, then select **Keep local** or **Use remote** for every file. A deleted side means accepting deletion. Sensitive content is hidden from line comparisons. When resolving conflicts the app saves both available versions under `library/conflict-copies/<id>/`. The history entry links to that directory. Keep it private even after disconnecting.
 
 When two devices independently customize a reference, the common commit contains no base files. Review each difference, including missing attachments. Customizations based on different releases must be resolved as complete folders. A remote switch from a reference to full files without a manifest stops sync and preserves the installed copy.

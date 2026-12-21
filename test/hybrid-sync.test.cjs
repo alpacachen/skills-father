@@ -53,6 +53,27 @@ test('Given clean GitHub, SkillHub and website skills When syncing Then send ref
   for (const d of [a, b]) assert.equal(d.command('status', '--porcelain'), '');
 });
 
+test('Given a lost local index When restoring a synced preset Then recover its existing links in place', async (t) => {
+  const a = await device(t);
+  const { id } = await a.install(github('formatter'));
+  await a.library.applyPreset('codex', 'design', true);
+  await a.sync();
+  const b = await device(t, a);
+  await b.sync();
+  const link = b.place('codex', 'formatter');
+  const original = await fs.lstat(link);
+  const commit = a.tip();
+  await fs.rm(b.root, { recursive: true });
+
+  const restored = await b.sync();
+  assert.deepEqual(restored.pendingAgents, []);
+  assert.deepEqual((await b.library.list()).deployed, { codex: [id] });
+  assert.equal((await fs.lstat(link)).ino, original.ino);
+  assert.equal(await read(path.join(link, 'SKILL.md')), body('formatter', '1'));
+  assert.deepEqual((await b.sync()).pendingAgents, []);
+  assert.equal(a.tip(), commit);
+});
+
 test('Given two linked installations When one applies a provider update Then only metadata changes in Git and the other restores that release and retains local history', async (t) => {
   const a = await device(t);
   const { id } = await a.install(hub('one'));
