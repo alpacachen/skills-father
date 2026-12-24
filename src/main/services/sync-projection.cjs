@@ -6,6 +6,7 @@ const { encodeCatalog, readCatalog, metadata, pinnedSource } = require('./privat
 const invalid = 'Invalid Skills Father library metadata.';
 const collision = (name) => new Error('A local folder conflicts with the synced skill ' + name + '. Move it aside and retry.');
 const desktopMetadata = /(^|\/)(?:\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
+const pythonBytecode = /(^|\/)__pycache__\/[^/]+\.pyc$/;
 
 // Match the depth-first order of readSkillFiles, including sibling filenames
 // that start with the same characters as a directory name.
@@ -32,6 +33,26 @@ function rootNames(files) {
   return new Set([...files.keys()].map((file) => file.split('/', 1)[0].normalize('NFC').toLowerCase()));
 }
 
+// Only omit incidental files if doing so reproduces the installation exactly.
+// A package can ship one kind of file while the machine generates the other.
+function matchReceipt(hashes, expected, digest = skillDigest(hashes)) {
+  if (!expected || digest === expected) return { digest };
+  const desktop = new Set();
+  const bytecode = new Set();
+  for (const name of hashes.keys()) {
+    if (desktopMetadata.test(name)) desktop.add(name);
+    if (pythonBytecode.test(name)) bytecode.add(name);
+  }
+  const candidates = [desktop, bytecode];
+  if (desktop.size && bytecode.size) candidates.push(new Set([...desktop, ...bytecode]));
+  for (const filtered of candidates) {
+    if (filtered.size && skillDigest([...hashes].filter(([name]) => !filtered.has(name))) === expected) {
+      return { digest: expected, filtered };
+    }
+  }
+  return { digest };
+}
+
 async function folderReceipt(repo, folder, expected) {
   if (!folder?.has('SKILL.md')) return null;
   const executables = [];
@@ -43,16 +64,8 @@ async function folderReceipt(repo, folder, expected) {
     if (executable) executables.push(name);
     hashes.set(name, file.hash || await skillFileHash([await contents(repo, file)], executable ? 0o755 : 0o644));
   }
-  const digest = skillDigest(hashes);
-  if (expected && digest !== expected) {
-    // Finder or Explorer can add these while the installation stays intact.
-    // Keep a file in the receipt if it belonged to the original package.
-    const filtered = [...hashes].filter(([name]) => !desktopMetadata.test(name));
-    if (filtered.length !== hashes.size && skillDigest(filtered) === expected) {
-      return { digest: expected, executables: executables.filter((name) => !desktopMetadata.test(name)), filtered: true };
-    }
-  }
-  return { digest, executables };
+  const { digest, filtered } = matchReceipt(hashes, expected);
+  return { digest, filtered, executables: executables.filter((name) => !filtered?.has(name)) };
 }
 
 // The Git index omits reference folders. Carry their executable bits on
@@ -110,7 +123,7 @@ async function snapshot(repo, raw, { disk = false, baseline, hasIndex = true } =
   const state = parsed?.state;
   const references = disk ? new Map() : parsed?.references || new Map();
   const folders = groupFiles(raw);
-  const filtered = new Set();
+  const filtered = new Map();
   const roots = rootNames(raw);
   if (disk && baseline?.references.size) {
     const registered = new Set(state?.skills.map(({ name }) => name));
@@ -157,7 +170,7 @@ async function snapshot(repo, raw, { disk = false, baseline, hasIndex = true } =
       const bytes = await localBytes(repo.dir, manifest, folder.get('SKILL.md'));
       skill.description = parseManifest(bytes.subarray(0, headerWindow).toString('utf8'))?.metadata.description || '';
     }
-    if (!disk && receipt?.filtered) filtered.add(name);
+    if (!disk && receipt?.filtered) filtered.set(name, receipt.filtered);
   }
   if (removed.size) retireMissing(state, removed);
   return { state, references, hybrid: !!parsed?.hybrid, raw, folders, filtered };
@@ -227,4 +240,4 @@ function reconcileStorage(left, right, grouped, choices) {
 }
 
 module.exports = { snapshot, project, localCatalog, storageConflicts, reconcileStorage, rootNames, folderReceipt, trackedModes,
-  comparePaths, collision, desktopMetadata };
+  comparePaths, collision, desktopMetadata, matchReceipt };

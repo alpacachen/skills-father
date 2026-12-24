@@ -17,7 +17,7 @@ A subscription preview makes no changes. Confirmation adds the reviewed installa
 
 ## Publisher
 
-1. Select personal presets in **Library → Share**. The main process builds a local preview. Compare the current directory digest against the installed origin. A missing or differing baseline requires file review. A GitHub reference must resolve to a public repository.
+1. Select personal presets in **Library → Share**. The main process builds a local preview. Compare the current directory digest against the installed origin using the same [cache and metadata checks as private sync](github-backup.md#what-goes-into-git). A missing or differing baseline requires file review. A GitHub reference must resolve to a public repository.
 2. Bind the preview to the owner, private repository, current public head, selected presets and projected files. Approvals expire after 15 minutes and are consumed once. Never accept a destination URL, path or file content from the renderer.
 3. On first publication, complete a private sync before [creating a separate repository](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user). Record the returned repository ID before reading its first branch tip. Both creation and recovery require a root commit with only the initial README. A same-name repository has no implicit authority.
 4. Store the selection and repository IDs in private metadata. Device consent, reviewed bundle digests, the last public head and the latest publication status stay outside the worktree. A second device must explicitly authorize its first publication.

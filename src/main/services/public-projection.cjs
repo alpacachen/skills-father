@@ -5,7 +5,7 @@ const { readSkillFiles, skillDigest, skillFileHash } = require('./skill-updates.
 const { blob, commitFiles, contents } = require('./git-files.cjs');
 const { namedPath } = require('./library-layout.cjs');
 const { readCatalog } = require('./private-catalog.cjs');
-const { comparePaths, desktopMetadata } = require('./sync-projection.cjs');
+const { comparePaths, desktopMetadata, matchReceipt } = require('./sync-projection.cjs');
 const { parseCatalog, repository } = require('./public-catalog.cjs');
 const { fingerprint } = require('./deployment.cjs');
 const { suspect } = require('./sensitive.cjs');
@@ -58,14 +58,15 @@ async function project(state, owner, tags, readFolder, references = new Map()) {
       }
       const folder = await readFolder(skill);
       if (!folder.files.has('SKILL.md')) throw new Error(unsafe);
-      const entries = [...folder.files].filter(([name]) => !desktopMetadata.test(name));
-      const digest = entries.length === folder.files.size ? folder.digest : skillDigest(entries);
-      if ([folder.digest, digest].includes(skill.origin?.digest) && !skill.key.startsWith('local:')) {
+      const expected = skill.origin?.digest;
+      if (!skill.key.startsWith('local:') && matchReceipt(folder.files, expected, folder.digest).digest === expected) {
         skills.push(reference(skill));
         continue;
       }
       // Never copy a full working directory. Each reviewed file is a separate
       // entry in the new public tree, independent of private Git history.
+      const entries = [...folder.files].filter(([name]) => !desktopMetadata.test(name));
+      const digest = entries.length === folder.files.size ? folder.digest : skillDigest(entries);
       for (const [filename] of entries) {
         if (/(^|\/)(?:\.git|git~1|\.skills-father\.yml|node_modules|\.ssh|\.aws)(?:\/|$)/i.test(filename)) throw new Error(unsafe);
         const file = await folder.file(filename);

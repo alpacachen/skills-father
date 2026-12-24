@@ -58,7 +58,9 @@ New skills.sh installations keep the listing URL in `upstreamUrl`, which v0.2.0 
 | Ordinary file under the library root | File as stored on disk | Restore without registering a skill |
 | Skill only in an agent directory | Nothing | Stays on that device |
 
-A provider update normally changes only the catalog. Adding, editing or removing an attachment switches the installation to full files. Restoring the original package switches it back to a reference. Finder and Explorer metadata can be ignored only when excluding those files reproduces the original digest. The scanner still sees the local folder even when a rule in `.git/info/exclude` keeps it out of ordinary Git operations.
+A provider update normally changes only the catalog. Python bytecode in `__pycache__/*.pyc` and Finder or Explorer metadata stay local when excluding them reproduces the installation digest. The scanner checks the complete folder first, including any such files shipped by the provider. It still sees the local folder even when a rule in `.git/info/exclude` keeps it out of ordinary Git operations.
+
+Adding, editing or removing a source file or attachment switches the installation to full files. Restoring the original package switches it back to a reference, even if Python has regenerated its cache.
 
 Format 2 uses an `installations` array with `storage: reference` or `storage: files`. Each reference retains the source key and an exact GitHub commit or tree, SkillHub version or website checksum. It includes executable paths where needed for Windows interoperability. The app reconstructs the description from the downloaded manifest. A reference and a tracked directory with the same name are invalid. Local source paths, credentials and agent link ownership stay outside the catalog.
 

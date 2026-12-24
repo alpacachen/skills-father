@@ -2,13 +2,13 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const git = require('isomorphic-git');
 const { commitFiles, contents, localBytes, worktree } = require('./git-files.cjs');
-const { folderReceipt, desktopMetadata } = require('./sync-projection.cjs');
+const { folderReceipt } = require('./sync-projection.cjs');
 const { decodeSnapshot, legacy } = require('./snapshot.cjs');
 const { pinnedSource } = require('./private-catalog.cjs');
 const { parseManifest, headerWindow } = require('./skill-manifest.cjs');
 
 function restoredFiles(files, filtered) {
-  return filtered ? new Map([...files].filter(([file]) => !desktopMetadata.test(file))) : files;
+  return filtered ? new Map([...files].filter(([file]) => !filtered.has(file))) : files;
 }
 
 function verifiedFolder(view, skill) {
@@ -16,7 +16,7 @@ function verifiedFolder(view, skill) {
   const files = view.folders.get(name);
   if (!files || !view.references.has(name)) return;
   if (view.state.skills.some((item) => item.name === name && item.origin?.digest === origin.digest)) {
-    return restoredFiles(files, view.filtered.has(name));
+    return restoredFiles(files, view.filtered.get(name));
   }
 }
 
